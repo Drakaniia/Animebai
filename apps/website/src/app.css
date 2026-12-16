@@ -1,0 +1,8 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/dm-sans/opsz.css';
+@import '@fontsource-variable/dm-sans/opsz-italic.css';
+@import './styles/base.css';
+@import './styles/hero.css';
+@import './styles/sections.css';
+@import './styles/download.css';
+@import './styles/footer.css';

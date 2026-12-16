@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { buildEpisodes, dateRange, episodeCount, EXPLORE_CHANNELS, mapMedia, stripHtml } from "./anilist.ts";
+
+describe("anilist mapping", () => {
+  it("maps format to media type and prefers the English title", () => {
+    const base = {
+      id: 16498, idMal: 16498, title: { english: "Attack on Titan", romaji: "Shingeki no Kyojin", native: null },
+      description: "Eren <i>Yeager</i>&#039;s story.<br>Part 1", coverImage: { extraLarge: "https://img/c.jpg" },
+      bannerImage: null, startDate: { year: 2013, month: 4, day: null }, averageScore: 85,
+      genres: ["Action", "Drama", "Unknown"], trailer: { id: "abc", site: "youtube" },
+    };
+    const tv = mapMedia({ ...base, format: "TV" });
+    assert.equal(tv.mediaType, "tv");
+    assert.equal(tv.title, "Attack on Titan");
+    assert.equal(tv.overview, "Eren Yeager's story.\nPart 1");
+    assert.equal(tv.releaseDate, "2013-04-01");
+    assert.equal(tv.voteAverage, 8.5);
+    assert.equal(tv.genreIds.length, 2);
+    assert.equal(tv.trailerKey, "abc");
+    const movie = mapMedia({ ...base, format: "MOVIE", title: { english: null, romaji: "Kimi no Na wa.", native: null }, trailer: null });
+    assert.equal(movie.mediaType, "movie");
+    assert.equal(movie.title, "Kimi no Na wa.");
+    assert.equal(movie.trailerKey, null);
+  });
+
+  it("decodes entities without double-unescaping", () => {
+    assert.equal(stripHtml("a &amp;quot; b"), "a &quot; b");
+  });
+
+  it("counts aired episodes for airing shows and 1 for movies", () => {
+    assert.equal(episodeCount({ format: "MOVIE", episodes: null, nextAiringEpisode: null, streamingEpisodes: [] }), 1);
+    assert.equal(episodeCount({ format: "TV", episodes: 24, nextAiringEpisode: { episode: 8 }, streamingEpisodes: [] }), 7);
+    assert.equal(episodeCount({ format: "TV", episodes: 25, nextAiringEpisode: null, streamingEpisodes: [] }), 25);
+    assert.equal(episodeCount({ format: "ONA", episodes: null, nextAiringEpisode: null, streamingEpisodes: null }), 1);
+  });
+
+  it("titles episodes from AniList streaming entries and fills the rest", () => {
+    const eps = buildEpisodes(3, [{ title: "Episode 2 - That Day", thumbnail: "t2.jpg" }], 24);
+    assert.deepEqual(eps.map((e) => e.name), ["Episode 1", "That Day", "Episode 3"]);
+    assert.equal(eps[1].stillPath, "t2.jpg");
+    assert.equal(eps[2].episodeNumber, 3);
+  });
+
+  it("builds exclusive FuzzyDateInt ranges for month, year and period filters", () => {
+    const now = new Date("2026-12-16T00:00:00Z");
+    assert.deepEqual(dateRange({ query: "", mediaType: "all", year: "2024", month: 2 }, now), { from: 20240200, to: 20240232 });
+    assert.deepEqual(dateRange({ query: "", mediaType: "all", month: 3 }, now), { from: 20260300, to: 20260332 });
+    assert.deepEqual(dateRange({ query: "", mediaType: "all", year: "2023" }, now), { from: 20230000, to: 20240000 });
+    assert.deepEqual(dateRange({ query: "", mediaType: "all", period: "week" }, now), { from: 20261209 });
+    assert.deepEqual(dateRange({ query: "", mediaType: "all", period: "all" }, now), {});
+  });
+
+  it("defines studio channels with unique AniList ids", () => {
+    assert.ok(EXPLORE_CHANNELS.length > 0);
+    assert.equal(new Set(EXPLORE_CHANNELS.map((c) => c.companyId)).size, EXPLORE_CHANNELS.length);
+  });
+});

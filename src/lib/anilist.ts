@@ -1,0 +1,376 @@
+import type { CastMember, Episode, Genre, MediaDetail, MediaItem, MediaType } from "./types.ts";
+
+const ANILIST_URL = "https://graphql.anilist.co";
+
+/** AniList genres are strings; ids here are local indexes so the numeric genre filter/URL keep working. */
+export const COMMON_GENRES: Genre[] = [
+  "Action",
+  "Adventure",
+  "Comedy",
+  "Drama",
+  "Ecchi",
+  "Fantasy",
+  "Horror",
+  "Mahou Shoujo",
+  "Mecha",
+  "Music",
+  "Mystery",
+  "Psychological",
+  "Romance",
+  "Sci-Fi",
+  "Slice of Life",
+  "Sports",
+  "Supernatural",
+  "Thriller",
+].map((name, i) => ({ id: i + 1, name }));
+
+const GENRE_ID = new Map(COMMON_GENRES.map((g) => [g.name, g.id]));
+const GENRE_NAME = new Map(COMMON_GENRES.map((g) => [g.id, g.name]));
+
+export function genreNames(ids: number[], limit = 3): string[] {
+  return [...new Set(ids.map((id) => GENRE_NAME.get(id)).filter((n): n is string => !!n))].slice(0, limit);
+}
+
+export interface ChannelItem {
+  id: string;
+  name: string;
+  /** AniList studio id. */
+  companyId: number;
+  logoPath: string | null;
+  monogram: string;
+}
+
+export const EXPLORE_CHANNELS: ChannelItem[] = [
+  { id: "mappa", name: "MAPPA", companyId: 569, logoPath: null, monogram: "MAPPA" },
+  { id: "ufotable", name: "ufotable", companyId: 43, logoPath: null, monogram: "ufo" },
+  { id: "kyoani", name: "Kyoto Animation", companyId: 2, logoPath: null, monogram: "KyoAni" },
+  { id: "wit", name: "WIT Studio", companyId: 858, logoPath: null, monogram: "WIT" },
+  { id: "bones", name: "Bones", companyId: 4, logoPath: null, monogram: "BONES" },
+  { id: "madhouse", name: "Madhouse", companyId: 11, logoPath: null, monogram: "MAD" },
+  { id: "production-ig", name: "Production I.G", companyId: 10, logoPath: null, monogram: "I.G" },
+  { id: "cloverworks", name: "CloverWorks", companyId: 6222, logoPath: null, monogram: "CW" },
+  { id: "a1", name: "A-1 Pictures", companyId: 561, logoPath: null, monogram: "A-1" },
+  { id: "toei", name: "Toei Animation", companyId: 18, logoPath: null, monogram: "TOEI" },
+  { id: "trigger", name: "Trigger", companyId: 803, logoPath: null, monogram: "TRIGGER" },
+  { id: "ghibli", name: "Studio Ghibli", companyId: 21, logoPath: null, monogram: "Ghibli" },
+  { id: "shaft", name: "Shaft", companyId: 44, logoPath: null, monogram: "SHAFT" },
+  { id: "pierrot", name: "Studio Pierrot", companyId: 1, logoPath: null, monogram: "Pierrot" },
+  { id: "david", name: "David Production", companyId: 287, logoPath: null, monogram: "DP" },
+];
+
+export type SortKey = "popular" | "views" | "rating";
+export type PeriodKey = "all" | "week" | "month" | "year";
+
+export interface SearchFilterOptions {
+  query: string;
+  mediaType: "all" | MediaType;
+  genreId?: number;
+  year?: string;
+  month?: number;
+  companyId?: number;
+  sort?: SortKey;
+  period?: PeriodKey;
+}
+
+export interface HomeCatalog {
+  hero: MediaItem[];
+  heroMovies: MediaItem[];
+  heroTv: MediaItem[];
+  rows: Array<{ title: string; items: MediaItem[]; ranked?: boolean }>;
+}
+
+/** AniList images are absolute URLs already; this only normalizes empty values. */
+export function mediaImage(path: string | null | undefined): string | null {
+  return path || null;
+}
+
+export function dedupeMedia(items: MediaItem[]): MediaItem[] {
+  return items.filter(
+    (item, i, all) => all.findIndex((x) => x.id === item.id && x.mediaType === item.mediaType) === i,
+  );
+}
+
+async function anilist<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+  const res = await fetch(ANILIST_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    // AniList 400/500s on explicit nulls (date operators, list args); omit unset variables instead.
+    body: JSON.stringify({ query, variables: Object.fromEntries(Object.entries(variables).filter(([, v]) => v != null)) }),
+  });
+  if (res.status === 429) throw new Error("AniList rate limit reached. Try again in a minute.");
+  const body = (await res.json().catch(() => null)) as { data?: T; errors?: Array<{ message: string }> } | null;
+  if (!res.ok || !body?.data) {
+    throw new Error(body?.errors?.[0]?.message ?? `AniList request failed (${res.status})`);
+  }
+  return body.data;
+}
+
+interface FuzzyDate {
+  year: number | null;
+  month: number | null;
+  day: number | null;
+}
+
+interface RawMedia {
+  id: number;
+  idMal: number | null;
+  format: string | null;
+  title: { english: string | null; romaji: string | null; native: string | null };
+  description: string | null;
+  coverImage: { extraLarge: string | null } | null;
+  bannerImage: string | null;
+  startDate: FuzzyDate | null;
+  averageScore: number | null;
+  genres: string[] | null;
+  trailer: Trailer;
+}
+
+type Trailer = { id: string; site: string } | null;
+
+const CARD_FIELDS = `id idMal format title { english romaji native } description(asHtml: false)
+  coverImage { extraLarge } bannerImage startDate { year month day } averageScore genres trailer { id site }`;
+
+function youtubeKey(trailer: Trailer): string | null {
+  return trailer?.site === "youtube" ? trailer.id.trim() : null;
+}
+
+export function stripHtml(text: string | null | undefined): string {
+  return (text ?? "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function fuzzyToIso(d: FuzzyDate | null | undefined): string {
+  if (!d?.year) return "";
+  const pad = (n: number | null) => String(n ?? 1).padStart(2, "0");
+  return `${d.year}-${pad(d.month)}-${pad(d.day)}`;
+}
+
+export function mapMedia(raw: RawMedia): MediaItem {
+  return {
+    id: raw.id,
+    mediaType: raw.format === "MOVIE" ? "movie" : "tv",
+    title: raw.title.english || raw.title.romaji || raw.title.native || "Untitled",
+    overview: stripHtml(raw.description),
+    posterPath: raw.coverImage?.extraLarge ?? null,
+    backdropPath: raw.bannerImage ?? null,
+    releaseDate: fuzzyToIso(raw.startDate),
+    voteAverage: raw.averageScore ? raw.averageScore / 10 : 0,
+    genreIds: (raw.genres ?? []).map((g) => GENRE_ID.get(g)).filter((id): id is number => !!id),
+    trailerKey: youtubeKey(raw.trailer),
+  };
+}
+
+const mapAll = (list: RawMedia[] | undefined) => dedupeMedia((list ?? []).map(mapMedia));
+
+function currentSeason(now: Date): { season: string; year: number } {
+  const seasons = ["WINTER", "SPRING", "SUMMER", "FALL"];
+  return { season: seasons[Math.floor(now.getUTCMonth() / 3)], year: now.getUTCFullYear() };
+}
+
+export async function fetchHomeCatalog(now = new Date()): Promise<HomeCatalog> {
+  // One aliased request: AniList rate-limits per request, not per field.
+  const list = (alias: string, args: string, perPage = 20) =>
+    `${alias}: Page(perPage: ${perPage}) { media(type: ANIME, isAdult: false, ${args}) { ${CARD_FIELDS} } }`;
+  const data = await anilist<Record<string, { media: RawMedia[] }>>(
+    `query ($season: MediaSeason, $year: Int) {
+      ${list("trending", "sort: TRENDING_DESC, format_not: MOVIE")}
+      ${list("trendingMovies", "sort: TRENDING_DESC, format: MOVIE", 10)}
+      ${list("season", "sort: POPULARITY_DESC, season: $season, seasonYear: $year")}
+      ${list("popular", "sort: POPULARITY_DESC")}
+      ${list("top", "sort: SCORE_DESC", 10)}
+      ${list("movies", "sort: SCORE_DESC, format: MOVIE", 10)}
+    }`,
+    currentSeason(now),
+  );
+  const withArt = (items: MediaItem[]) => items.filter((i) => i.backdropPath || i.posterPath).slice(0, 10);
+  const heroTv = withArt(mapAll(data.trending?.media));
+  const heroMovies = withArt(mapAll(data.trendingMovies?.media));
+  return {
+    hero: heroTv.length > 0 ? heroTv : heroMovies,
+    heroMovies,
+    heroTv,
+    rows: [
+      { title: "Trending Now", items: mapAll(data.trending?.media) },
+      { title: "Popular This Season", items: mapAll(data.season?.media) },
+      { title: "All-Time Popular", items: mapAll(data.popular?.media) },
+      { title: "Top Rated Anime", items: mapAll(data.top?.media), ranked: true },
+      { title: "Top Rated Movies", items: mapAll(data.movies?.media), ranked: true },
+    ],
+  };
+}
+
+interface RawDetail extends RawMedia {
+  episodes: number | null;
+  duration: number | null;
+  status: string | null;
+  nextAiringEpisode: { episode: number } | null;
+  streamingEpisodes: Array<{ title: string | null; thumbnail: string | null }> | null;
+  characters: {
+    edges: Array<{
+      node: { id: number; name: { full: string }; image: { medium: string | null } | null };
+      voiceActors: Array<{ name: { full: string } }>;
+    }>;
+  } | null;
+  recommendations: { nodes: Array<{ mediaRecommendation: RawMedia | null }> } | null;
+}
+
+const DETAIL_QUERY = `query ($id: Int) { Media(id: $id, type: ANIME) {
+  ${CARD_FIELDS} episodes duration status nextAiringEpisode { episode }
+  streamingEpisodes { title thumbnail }
+  characters(sort: [ROLE, RELEVANCE, ID], perPage: 12) {
+    edges { node { id name { full } image { medium } } voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) { name { full } } }
+  }
+  recommendations(sort: RATING_DESC, perPage: 12) { nodes { mediaRecommendation { ${CARD_FIELDS} } } }
+} }`;
+
+// Detail and episode list come from the same AniList record; share one request per title.
+const detailCache = new Map<number, Promise<RawDetail>>();
+
+function fetchRawDetail(id: number): Promise<RawDetail> {
+  let pending = detailCache.get(id);
+  if (!pending) {
+    pending = anilist<{ Media: RawDetail }>(DETAIL_QUERY, { id }).then((d) => d.Media);
+    pending.catch(() => detailCache.delete(id));
+    detailCache.set(id, pending);
+  }
+  return pending;
+}
+
+/** Aired/known episode count: finished shows report `episodes`, airing ones only the next episode number. */
+export function episodeCount(raw: Pick<RawDetail, "format" | "episodes" | "nextAiringEpisode" | "streamingEpisodes">): number {
+  if (raw.format === "MOVIE") return 1;
+  if (raw.nextAiringEpisode) return Math.max(1, raw.nextAiringEpisode.episode - 1);
+  return raw.episodes || raw.streamingEpisodes?.length || 1;
+}
+
+function titleCase(value: string | null): string {
+  return (value ?? "").toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+
+export async function fetchMediaDetail(id: number): Promise<MediaDetail> {
+  const raw = await fetchRawDetail(id);
+  const item = mapMedia(raw);
+  const cast: CastMember[] = (raw.characters?.edges ?? []).map((e) => ({
+    id: e.node.id,
+    name: e.voiceActors[0]?.name.full ?? e.node.name.full,
+    character: e.node.name.full,
+    profilePath: e.node.image?.medium ?? null,
+  }));
+  return {
+    ...item,
+    tagline: raw.title.native && raw.title.native !== item.title ? raw.title.native : "",
+    runtime: raw.duration,
+    status: titleCase(raw.status),
+    genres: item.genreIds.map((gid) => ({ id: gid, name: GENRE_NAME.get(gid) ?? "" })),
+    trailerKey: item.trailerKey ?? null,
+    imdbId: null,
+    malId: raw.idMal,
+    cast,
+    seasons:
+      item.mediaType === "tv"
+        ? [{ seasonNumber: 1, name: "Episodes", episodeCount: episodeCount(raw), airDate: item.releaseDate || null, posterPath: item.posterPath }]
+        : [],
+    recommendations: mapAll(
+      (raw.recommendations?.nodes ?? []).map((n) => n.mediaRecommendation).filter((m): m is RawMedia => !!m),
+    ),
+  };
+}
+
+/** Builds 1..N episodes, titling/thumbnailing those AniList lists as "Episode N - Title". */
+export function buildEpisodes(
+  count: number,
+  streaming: RawDetail["streamingEpisodes"],
+  runtime: number | null,
+): Episode[] {
+  const known = new Map<number, { name: string; still: string | null }>();
+  for (const ep of streaming ?? []) {
+    const match = /^Episode\s+(\d+)\s*-\s*(.*)$/i.exec(ep.title ?? "");
+    if (match) known.set(Number(match[1]), { name: match[2].trim(), still: ep.thumbnail });
+  }
+  return Array.from({ length: count }, (_, i) => {
+    const n = i + 1;
+    return {
+      id: n,
+      seasonNumber: 1,
+      episodeNumber: n,
+      name: known.get(n)?.name || `Episode ${n}`,
+      overview: "",
+      stillPath: known.get(n)?.still ?? null,
+      runtime,
+      airDate: null,
+      voteAverage: 0,
+    };
+  });
+}
+
+export async function fetchSeasonEpisodes(id: number): Promise<Episode[]> {
+  const raw = await fetchRawDetail(id);
+  return buildEpisodes(episodeCount(raw), raw.streamingEpisodes, raw.duration);
+}
+
+const SORTS: Record<SortKey, string> = { popular: "POPULARITY_DESC", views: "TRENDING_DESC", rating: "SCORE_DESC" };
+const TV_FORMATS = ["TV", "TV_SHORT", "ONA", "OVA", "SPECIAL"];
+const PER_PAGE = 24;
+
+/** AniList FuzzyDateInt (YYYYMMDD) range for the year/month/period filters; bounds are exclusive. */
+export function dateRange(opts: SearchFilterOptions, now = new Date()): { from?: number; to?: number } {
+  const year = opts.year && /^\d{4}$/.test(opts.year) ? Number(opts.year) : undefined;
+  if (opts.month) {
+    const y = year ?? now.getUTCFullYear();
+    return { from: y * 10000 + opts.month * 100, to: y * 10000 + opts.month * 100 + 32 };
+  }
+  if (year) return { from: year * 10000, to: (year + 1) * 10000 };
+  const days = { week: 7, month: 30, year: 365 }[opts.period as Exclude<PeriodKey, "all">];
+  if (!days) return {};
+  const since = new Date(now.getTime() - days * 86_400_000);
+  return { from: since.getUTCFullYear() * 10000 + (since.getUTCMonth() + 1) * 100 + since.getUTCDate() };
+}
+
+export async function searchOrDiscover(
+  opts: SearchFilterOptions,
+  page = 1,
+): Promise<{ items: MediaItem[]; hasMore: boolean }> {
+  type PageResult = { pageInfo: { hasNextPage: boolean }; media?: RawMedia[]; nodes?: RawMedia[] };
+  const sort = SORTS[opts.sort ?? "popular"];
+
+  if (opts.companyId) {
+    // shortcut: AniList's Studio.media can't take genre/date/search filters; only sort applies on studio pages.
+    const data = await anilist<{ Studio: { media: PageResult } | null }>(
+      `query ($id: Int, $page: Int, $sort: [MediaSort]) { Studio(id: $id) {
+        media(isMain: true, sort: $sort, page: $page, perPage: ${PER_PAGE}) { pageInfo { hasNextPage } nodes { ${CARD_FIELDS} } }
+      } }`,
+      { id: opts.companyId, page, sort: [sort] },
+    );
+    const media = data.Studio?.media;
+    let items = mapAll(media?.nodes);
+    if (opts.mediaType !== "all") items = items.filter((i) => i.mediaType === opts.mediaType);
+    return { items, hasMore: Boolean(media?.pageInfo.hasNextPage) };
+  }
+
+  const q = opts.query.trim();
+  const { from, to } = dateRange(opts);
+  const data = await anilist<{ Page: PageResult }>(
+    `query ($page: Int, $search: String, $genre: String, $format: [MediaFormat], $sort: [MediaSort], $from: FuzzyDateInt, $to: FuzzyDateInt) {
+      Page(page: $page, perPage: ${PER_PAGE}) { pageInfo { hasNextPage }
+        media(type: ANIME, isAdult: false, search: $search, genre: $genre, format_in: $format, sort: $sort,
+          startDate_greater: $from, startDate_lesser: $to) { ${CARD_FIELDS} }
+      }
+    }`,
+    {
+      page,
+      search: q || null,
+      genre: opts.genreId ? GENRE_NAME.get(opts.genreId) ?? null : null,
+      format: opts.mediaType === "movie" ? ["MOVIE"] : opts.mediaType === "tv" ? TV_FORMATS : null,
+      sort: q ? ["SEARCH_MATCH"] : [sort],
+      from,
+      to,
+    },
+  );
+  return { items: mapAll(data.Page.media), hasMore: data.Page.pageInfo.hasNextPage };
+}
