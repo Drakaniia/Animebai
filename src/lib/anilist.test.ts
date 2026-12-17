@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildEpisodes, dateRange, episodeCount, EXPLORE_CHANNELS, mapMedia, stripHtml } from "./anilist.ts";
+import { buildEpisodes, dateRange, episodeCount, EXPLORE_CHANNELS, mapMedia, resolveEpisodeCount, stripHtml } from "./anilist.ts";
 
 describe("anilist mapping", () => {
   it("maps format to media type and prefers the English title", () => {
@@ -33,6 +33,13 @@ describe("anilist mapping", () => {
     assert.equal(episodeCount({ format: "TV", episodes: 24, nextAiringEpisode: { episode: 8 }, streamingEpisodes: [] }), 7);
     assert.equal(episodeCount({ format: "TV", episodes: 25, nextAiringEpisode: null, streamingEpisodes: [] }), 25);
     assert.equal(episodeCount({ format: "ONA", episodes: null, nextAiringEpisode: null, streamingEpisodes: null }), 1);
+  });
+
+  it("skips Jikan for movies, airing shows and titles without a MAL id", async () => {
+    const base = { episodes: null, streamingEpisodes: null };
+    assert.equal(await resolveEpisodeCount({ ...base, format: "MOVIE", nextAiringEpisode: null, idMal: 1 }), 1);
+    assert.equal(await resolveEpisodeCount({ ...base, format: "TV", nextAiringEpisode: { episode: 5 }, idMal: 1 }), 4);
+    assert.equal(await resolveEpisodeCount({ ...base, format: "TV", nextAiringEpisode: null, idMal: null }), 1);
   });
 
   it("titles episodes from AniList streaming entries and fills the rest", () => {

@@ -249,6 +249,32 @@ export function episodeCount(raw: Pick<RawDetail, "format" | "episodes" | "nextA
   return raw.episodes || raw.streamingEpisodes?.length || 1;
 }
 
+const JIKAN_URL = "https://api.jikan.moe/v4/anime/";
+const jikanCache = new Map<number, Promise<number | null>>();
+
+/** MyAnimeList's total episode count via Jikan; null when unknown or the request fails. */
+function fetchJikanEpisodes(malId: number): Promise<number | null> {
+  let pending = jikanCache.get(malId);
+  if (!pending) {
+    pending = fetch(`${JIKAN_URL}${malId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { data?: { episodes?: number | null } } | null) => body?.data?.episodes ?? null)
+      .catch(() => null);
+    jikanCache.set(malId, pending);
+  }
+  return pending;
+}
+
+/**
+ * Hybrid count: AniList often lacks or under-reports episodes for finished long-runners, so take the larger of
+ * AniList and MAL. Airing shows keep AniList's aired count since MAL's total includes unaired episodes.
+ */
+export async function resolveEpisodeCount(raw: Parameters<typeof episodeCount>[0] & { idMal: number | null }): Promise<number> {
+  const base = episodeCount(raw);
+  if (raw.format === "MOVIE" || raw.nextAiringEpisode || !raw.idMal) return base;
+  return Math.max(base, (await fetchJikanEpisodes(raw.idMal)) ?? 0);
+}
+
 function titleCase(value: string | null): string {
   return (value ?? "").toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
@@ -256,6 +282,7 @@ function titleCase(value: string | null): string {
 export async function fetchMediaDetail(id: number): Promise<MediaDetail> {
   const raw = await fetchRawDetail(id);
   const item = mapMedia(raw);
+  const epCount = await resolveEpisodeCount(raw);
   const cast: CastMember[] = (raw.characters?.edges ?? []).map((e) => ({
     id: e.node.id,
     name: e.voiceActors[0]?.name.full ?? e.node.name.full,
@@ -274,7 +301,7 @@ export async function fetchMediaDetail(id: number): Promise<MediaDetail> {
     cast,
     seasons:
       item.mediaType === "tv"
-        ? [{ seasonNumber: 1, name: "Episodes", episodeCount: episodeCount(raw), airDate: item.releaseDate || null, posterPath: item.posterPath }]
+        ? [{ seasonNumber: 1, name: "Episodes", episodeCount: epCount, airDate: item.releaseDate || null, posterPath: item.posterPath }]
         : [],
     recommendations: mapAll(
       (raw.recommendations?.nodes ?? []).map((n) => n.mediaRecommendation).filter((m): m is RawMedia => !!m),
@@ -311,7 +338,7 @@ export function buildEpisodes(
 
 export async function fetchSeasonEpisodes(id: number): Promise<Episode[]> {
   const raw = await fetchRawDetail(id);
-  return buildEpisodes(episodeCount(raw), raw.streamingEpisodes, raw.duration);
+  return buildEpisodes(await resolveEpisodeCount(raw), raw.streamingEpisodes, raw.duration);
 }
 
 const SORTS: Record<SortKey, string> = { popular: "POPULARITY_DESC", views: "TRENDING_DESC", rating: "SCORE_DESC" };
