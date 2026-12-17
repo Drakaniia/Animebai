@@ -226,7 +226,9 @@ const DETAIL_QUERY = `query ($id: Int) { Media(id: $id, type: ANIME) {
   characters(sort: [ROLE, RELEVANCE, ID], perPage: 12) {
     edges { node { id name { full } image { medium } } voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) { name { full } } }
   }
-  recommendations(sort: RATING_DESC, perPage: 12) { nodes { mediaRecommendation { ${CARD_FIELDS} } } }
+  recommendations(sort: RATING_DESC, perPage: 12) { nodes { mediaRecommendation {
+    id format title { english romaji native } coverImage { extraLarge } bannerImage startDate { year month day } averageScore genres
+  } } }
 } }`;
 
 // Detail and episode list come from the same AniList record; share one request per title.
@@ -240,6 +242,11 @@ function fetchRawDetail(id: number): Promise<RawDetail> {
     detailCache.set(id, pending);
   }
   return pending;
+}
+
+/** Warms the detail cache so the watch page opens without waiting on AniList. */
+export function prefetchMediaDetail(id: number): void {
+  if (id > 0) fetchRawDetail(id).catch(() => {});
 }
 
 /** Aired/known episode count: finished shows report `episodes`, airing ones only the next episode number. */
@@ -256,10 +263,14 @@ const jikanCache = new Map<number, Promise<number | null>>();
 function fetchJikanEpisodes(malId: number): Promise<number | null> {
   let pending = jikanCache.get(malId);
   if (!pending) {
-    pending = fetch(`${JIKAN_URL}${malId}`)
-      .then((res) => (res.ok ? res.json() : null))
+    // Jikan is slow and rate-limited; never let it stall the episode list. Failures aren't cached so a later visit retries.
+    pending = fetch(`${JIKAN_URL}${malId}`, { signal: AbortSignal.timeout(5000) })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
       .then((body: { data?: { episodes?: number | null } } | null) => body?.data?.episodes ?? null)
-      .catch(() => null);
+      .catch(() => {
+        jikanCache.delete(malId);
+        return null;
+      });
     jikanCache.set(malId, pending);
   }
   return pending;
@@ -282,7 +293,8 @@ function titleCase(value: string | null): string {
 export async function fetchMediaDetail(id: number): Promise<MediaDetail> {
   const raw = await fetchRawDetail(id);
   const item = mapMedia(raw);
-  const epCount = await resolveEpisodeCount(raw);
+  // Sync AniList count only: the Jikan lookup would delay the title and video. The episode list resolves it separately.
+  const epCount = episodeCount(raw);
   const cast: CastMember[] = (raw.characters?.edges ?? []).map((e) => ({
     id: e.node.id,
     name: e.voiceActors[0]?.name.full ?? e.node.name.full,

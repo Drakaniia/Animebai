@@ -7,6 +7,7 @@
   import Toaster from "#lib/components/ui/Toaster.svelte";
   import { checkForUpdate, type UpdateInfo } from "#lib/updater";
   import { isTauriRuntime } from "#lib/proxy";
+  import { prefetchMediaDetail } from "#lib/anilist";
   import { appStore } from "#lib/state.svelte";
   import { installSpatialNav } from "#lib/tv";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -49,6 +50,28 @@
       getCurrentWebview().setZoom(tvMode ? 1.25 : 1).catch(() => {});
     }
     return tvMode ? installSpatialNav() : undefined;
+  });
+
+  // Prefetch title detail when a /watch link is hovered, focused or pressed. A short delay skips cards the pointer only crosses (AniList rate limits).
+  $effect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const watchId = (e: Event) => {
+      const a = (e.target as Element | null)?.closest?.('a[href^="/watch?"]');
+      return a ? Number(new URL(a.getAttribute("href")!, location.origin).searchParams.get("id")) : 0;
+    };
+    const onIntent = (e: Event) => {
+      clearTimeout(timer);
+      const id = watchId(e);
+      if (id) timer = setTimeout(() => prefetchMediaDetail(id), e.type === "pointerover" ? 150 : 0);
+    };
+    const onLeave = () => clearTimeout(timer);
+    for (const t of ["pointerover", "focusin", "pointerdown"]) document.addEventListener(t, onIntent, { passive: true });
+    document.addEventListener("pointerout", onLeave, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      for (const t of ["pointerover", "focusin", "pointerdown"]) document.removeEventListener(t, onIntent);
+      document.removeEventListener("pointerout", onLeave);
+    };
   });
 
   $effect(() => {
