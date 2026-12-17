@@ -38,6 +38,7 @@ pub fn run() {
     builder
         .setup(move |app| {
             app.manage(downloads::Downloads::load(app.handle())?);
+            adblock::init_engine(app.path().app_cache_dir()?.join("filters"));
             if let Some(win_cfg) = app.config().app.windows.first().cloned() {
                 let enabled_popup = Arc::clone(&adblock_enabled);
                 let count_popup = Arc::clone(&blocked_count);

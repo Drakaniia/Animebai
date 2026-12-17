@@ -268,7 +268,8 @@ class MainActivity : TauriActivity() {
       reportCapturedMedia(view, request)
       if (adblockEnabled && !request.isForMainFrame) {
         val url = request.url.toString()
-        if (isAdUrl(url)) {
+        AdblockNative.cosmeticResponse(url)?.let { return it }
+        if (isAdUrl(url) || AdblockNative.isAdRequest(request)) {
           return blockedResponse(url)
         }
       }

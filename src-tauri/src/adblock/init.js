@@ -107,6 +107,17 @@
     window.open = blockedOpen;
   }
 
+  // A child frame that detected it is a fake-captcha page asks us to hide its <iframe>;
+  // cross-origin children cannot reach frameElement, and a hidden doc still eats clicks.
+  window.addEventListener("message", (e) => {
+    if (!e.data || e.data.__animebaiHideFrame !== true) return;
+    for (const frame of document.querySelectorAll("iframe")) {
+      if (frame.contentWindow !== e.source) continue;
+      frame.style.setProperty("display", "none", "important");
+      frame.style.setProperty("pointer-events", "none", "important");
+    }
+  });
+
   // Only run aggressive DOM/network/click-jacking shields inside embed subframes
   if (window === window.top) return;
 
@@ -363,7 +374,7 @@
   }
 
   // Fake "verify you are human" / email-code modals injected by malvertising; the ad host rotates, so match on text.
-  const FAKE_CAPTCHA_RE = /verify you are human|confirm you.?re not a robot|not a robot|one more step|go to captcha|enter the verification code/i;
+  const FAKE_CAPTCHA_RE = /verify you are human|confirm you.?re not a robot|not a robot|one more step|go to captcha|enter the verification code|verification steps|press (the )?(win(dows)?|⊞)\s*(key\s*)?\+\s*r|click allow to|press allow to|human verification/i;
   let sweepTimer = 0;
   const sweepFakeCaptcha = () => {
     sweepTimer = 0;
@@ -382,6 +393,7 @@
     if (!removed && !body.querySelector("video")) {
       document.documentElement.style.setProperty("display", "none", "important");
       try { window.frameElement?.remove(); } catch {}
+      try { window.parent.postMessage({ __animebaiHideFrame: true }, "*"); } catch {}
     }
   };
   const scheduleSweep = () => {

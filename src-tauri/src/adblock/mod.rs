@@ -2,11 +2,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use url::Url;
 
+mod engine;
 mod rules;
+
+pub use engine::init as init_engine;
 
 use rules::{AD_DOMAIN_SUFFIXES, AD_PATH_MARKERS, SAFE_HOSTS};
 
-pub const INIT_SCRIPT: &str = include_str!("init.js");
+pub const INIT_SCRIPT: &str = concat!(include_str!("init.js"), include_str!("cosmetic.js"));
 
 pub struct AdblockState {
     pub enabled: Arc<AtomicBool>,
@@ -81,6 +84,11 @@ fn is_vast_url(raw: &str) -> bool {
 }
 
 pub fn is_ad_url(raw: &str) -> bool {
+    is_ad_request(raw, raw, "other")
+}
+
+/// Built-in rules for rotating ad networks, then EasyList/uBlock through the engine.
+pub fn is_ad_request(raw: &str, source: &str, request_type: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.starts_with("blob:") || trimmed.starts_with("data:") {
         return false;
@@ -118,6 +126,7 @@ pub fn is_ad_url(raw: &str) -> bool {
     AD_PATH_MARKERS
         .iter()
         .any(|marker| path_and_query.contains(marker))
+        || engine::matches(trimmed, source, request_type)
 }
 
 #[tauri::command]
@@ -170,8 +179,13 @@ pub fn install_webview2_adblock(
     blocked_count: Arc<AtomicU64>,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_2, ICoreWebView2_22,
     };
     use webview2_com::{
@@ -179,6 +193,24 @@ pub fn install_webview2_adblock(
     };
     use windows::Win32::UI::Shell::SHCreateMemStream;
     use windows_core::{Interface, HSTRING, PWSTR};
+
+    fn request_type(ctx: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> &'static str {
+        match ctx {
+            // The top document is the app itself, so documents seen here are embed frames.
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "sub_frame",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
+            | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH
+            | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE => "xmlhttprequest",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+            _ => "other",
+        }
+    }
 
     let _ = window.with_webview(move |platform_webview| unsafe {
         let env = platform_webview.environment();
@@ -260,13 +292,32 @@ pub fn install_webview2_adblock(
                     return Ok(());
                 }
 
-                if !is_ad_url(&uri) {
+                if let Some(css) = engine::cosmetic_css(&uri) {
+                    let stream = SHCreateMemStream(Some(css.as_bytes()));
+                    let response = env.CreateWebResourceResponse(
+                        stream.as_ref(),
+                        200,
+                        &HSTRING::from("OK"),
+                        &HSTRING::from("Content-Type: text/css\r\nAccess-Control-Allow-Origin: *"),
+                    )?;
+                    args.SetResponse(&response)?;
+                    return Ok(());
+                }
+
+                let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+                let _ = args.ResourceContext(&mut ctx);
+                let mut referer_ptr = PWSTR::null();
+                let referer = request
+                    .Headers()
+                    .and_then(|headers| headers.GetHeader(&HSTRING::from("Referer"), &mut referer_ptr))
+                    .map(|_| take_pwstr(referer_ptr))
+                    .unwrap_or_default();
+                let source = if referer.is_empty() { uri.as_str() } else { referer.as_str() };
+                if !is_ad_request(&uri, source, request_type(ctx)) {
                     return Ok(());
                 }
 
                 blocked_count.fetch_add(1, Ordering::Relaxed);
-                let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
-                let _ = args.ResourceContext(&mut ctx);
 
                 // Return 200 empty JS/HTML for blocked scripts/ad-iframes so loaders do not
                 // trigger onerror fallback chains to secondary rotating ad domains.

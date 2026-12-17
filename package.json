@@ -15,6 +15,7 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "test": "node --test \"src/lib/*.test.ts\"",
     "tauri": "tauri",
+    "filters:update": "node scripts/fetch-filters.mjs",
     "website:dev": "pnpm --filter animebai-website dev",
     "website:build": "pnpm --filter animebai-website build",
     "website:check": "pnpm --filter animebai-website check"
