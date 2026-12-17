@@ -9,7 +9,11 @@ pub use engine::init as init_engine;
 
 use rules::{AD_DOMAIN_SUFFIXES, AD_PATH_MARKERS, SAFE_HOSTS};
 
-pub const INIT_SCRIPT: &str = concat!(include_str!("init.js"), include_str!("cosmetic.js"));
+pub const INIT_SCRIPT: &str = concat!(
+    include_str!("init.js"),
+    include_str!("cosmetic.js"),
+    include_str!("frame.js")
+);
 
 pub struct AdblockState {
     pub enabled: Arc<AtomicBool>,

@@ -315,6 +315,7 @@
             title={activeSource.label}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             referrerpolicy="no-referrer"
+            scrolling="no"
             allowfullscreen
           ></iframe>
         {/key}
