@@ -69,6 +69,22 @@ export const DEFAULT_PROVIDERS: readonly SourceProvider[] = [
     tvUrl: "https://vidnest.fun/animepahe/{anilistId}/{episode}/sub",
     enabled: true,
   },
+  {
+    id: "builtin-anihoshi",
+    name: "Server 9 · Anihoshi (Sub)",
+    type: "embed-template",
+    url: "https://play.anihoshi.tv/embed/anilist/{anilistId}/1/sub",
+    tvUrl: "https://play.anihoshi.tv/embed/anilist/{anilistId}/{episode}/sub",
+    enabled: true,
+  },
+  {
+    id: "builtin-anihoshi-dub",
+    name: "Server 10 · Anihoshi (Dub)",
+    type: "embed-template",
+    url: "https://play.anihoshi.tv/embed/anilist/{anilistId}/1/dub",
+    tvUrl: "https://play.anihoshi.tv/embed/anilist/{anilistId}/{episode}/dub",
+    enabled: true,
+  },
 ];
 
 export const DEFAULT_SERVER_ID = "builtin-vidnest-pahe";
