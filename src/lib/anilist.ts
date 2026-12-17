@@ -41,21 +41,21 @@ export interface ChannelItem {
 }
 
 export const EXPLORE_CHANNELS: ChannelItem[] = [
-  { id: "mappa", name: "MAPPA", companyId: 569, logoPath: null, monogram: "MAPPA" },
-  { id: "ufotable", name: "ufotable", companyId: 43, logoPath: null, monogram: "ufo" },
-  { id: "kyoani", name: "Kyoto Animation", companyId: 2, logoPath: null, monogram: "KyoAni" },
-  { id: "wit", name: "WIT Studio", companyId: 858, logoPath: null, monogram: "WIT" },
-  { id: "bones", name: "Bones", companyId: 4, logoPath: null, monogram: "BONES" },
-  { id: "madhouse", name: "Madhouse", companyId: 11, logoPath: null, monogram: "MAD" },
-  { id: "production-ig", name: "Production I.G", companyId: 10, logoPath: null, monogram: "I.G" },
-  { id: "cloverworks", name: "CloverWorks", companyId: 6222, logoPath: null, monogram: "CW" },
-  { id: "a1", name: "A-1 Pictures", companyId: 561, logoPath: null, monogram: "A-1" },
-  { id: "toei", name: "Toei Animation", companyId: 18, logoPath: null, monogram: "TOEI" },
-  { id: "trigger", name: "Trigger", companyId: 803, logoPath: null, monogram: "TRIGGER" },
-  { id: "ghibli", name: "Studio Ghibli", companyId: 21, logoPath: null, monogram: "Ghibli" },
-  { id: "shaft", name: "Shaft", companyId: 44, logoPath: null, monogram: "SHAFT" },
-  { id: "pierrot", name: "Studio Pierrot", companyId: 1, logoPath: null, monogram: "Pierrot" },
-  { id: "david", name: "David Production", companyId: 287, logoPath: null, monogram: "DP" },
+  { id: "mappa", name: "MAPPA", companyId: 569, logoPath: "/channels/mappa.png", monogram: "MAPPA" },
+  { id: "ufotable", name: "ufotable", companyId: 43, logoPath: "/channels/ufotable.png", monogram: "ufo" },
+  { id: "kyoani", name: "Kyoto Animation", companyId: 2, logoPath: "/channels/kyoani.png", monogram: "KyoAni" },
+  { id: "wit", name: "WIT Studio", companyId: 858, logoPath: "/channels/wit.png", monogram: "WIT" },
+  { id: "bones", name: "Bones", companyId: 4, logoPath: "/channels/bones.png", monogram: "BONES" },
+  { id: "madhouse", name: "Madhouse", companyId: 11, logoPath: "/channels/madhouse.png", monogram: "MAD" },
+  { id: "production-ig", name: "Production I.G", companyId: 10, logoPath: "/channels/production-ig.png", monogram: "I.G" },
+  { id: "cloverworks", name: "CloverWorks", companyId: 6222, logoPath: "/channels/cloverworks.png", monogram: "CW" },
+  { id: "a1", name: "A-1 Pictures", companyId: 561, logoPath: "/channels/a1.png", monogram: "A-1" },
+  { id: "toei", name: "Toei Animation", companyId: 18, logoPath: "/channels/toei.png", monogram: "TOEI" },
+  { id: "trigger", name: "Trigger", companyId: 803, logoPath: "/channels/trigger.png", monogram: "TRIGGER" },
+  { id: "ghibli", name: "Studio Ghibli", companyId: 21, logoPath: "/channels/ghibli.png", monogram: "Ghibli" },
+  { id: "shaft", name: "Shaft", companyId: 44, logoPath: "/channels/shaft.png", monogram: "SHAFT" },
+  { id: "pierrot", name: "Studio Pierrot", companyId: 1, logoPath: "/channels/pierrot.jpg", monogram: "Pierrot" },
+  { id: "david", name: "David Production", companyId: 287, logoPath: "/channels/david.png", monogram: "DP" },
 ];
 
 export type SortKey = "popular" | "views" | "rating";

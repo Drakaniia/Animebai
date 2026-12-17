@@ -51,7 +51,7 @@
       {#each channels as channel (channel.id)}
         {@const logoUrl = !failedIds[channel.id] ? mediaImage(channel.logoPath) : null}
         <a class="channel-card" href={channelHref(channel)} aria-label="Explore {channel.name}">
-          <div class="channel-box" class:is-company={Boolean(channel.companyId)}>
+          <div class="channel-box" class:is-company={Boolean(logoUrl)}>
             {#if logoUrl}
               <img
                 src={logoUrl}
