@@ -1,10 +1,9 @@
 import type { DownloadItem } from "#lib/downloads.svelte";
-import {
-  prioritizeDefaultServer,
-  rankStreamsByHealth,
-  resolveAllStreams,
-} from "#lib/providers";
+import { prioritizeDefaultServer, resolveAllStreams } from "#lib/providers";
 import type { Episode, MediaDetail, SourceProvider, StreamSource } from "#lib/types";
+
+/** Servers confirmed to play, best first. Everything else keeps its list order after these. */
+const AUTO_SERVER_ORDER = ["builtin-vidnest-pahe", "builtin-vidnest", "builtin-vidnest-dub"];
 
 export function buildDownloadItem(
   detail: MediaDetail | null,
@@ -64,8 +63,10 @@ export async function loadOrderedStreams(opts: {
     },
     useProxy,
   );
-  const ranked = await rankStreamsByHealth(res.streams, useProxy, undefined, d.title);
-  const preferred = prioritizeDefaultServer(ranked, defaultServerId);
+  // Auto: embed pages are JS shells, so an HTML probe can't tell if the video plays and favours dead-but-fast hosts.
+  // Use a fixed known-good order instead (stable for the rest); a pinned server still goes first.
+  const auto = [...AUTO_SERVER_ORDER].reverse().reduce(prioritizeDefaultServer, res.streams);
+  const preferred = prioritizeDefaultServer(auto, defaultServerId);
   const streams = party
     ? [...preferred.filter((s) => s.kind !== "embed"), ...preferred.filter((s) => s.kind === "embed")]
     : preferred;
