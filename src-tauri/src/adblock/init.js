@@ -362,10 +362,37 @@
     window.addEventListener(evt, guardClick, true);
   }
 
+  // Fake "verify you are human" / email-code modals injected by malvertising; the ad host rotates, so match on text.
+  const FAKE_CAPTCHA_RE = /verify you are human|confirm you.?re not a robot|not a robot|one more step|go to captcha|enter the verification code/i;
+  let sweepTimer = 0;
+  const sweepFakeCaptcha = () => {
+    sweepTimer = 0;
+    const body = document.body;
+    if (!body || !FAKE_CAPTCHA_RE.test(body.textContent || "")) return;
+    let removed = false;
+    for (const el of body.querySelectorAll("div, section, aside, form")) {
+      if (!el.isConnected || !FAKE_CAPTCHA_RE.test(el.textContent || "")) continue;
+      if (el.querySelector("video")) continue;
+      const pos = getComputedStyle(el).position;
+      if (pos !== "fixed" && pos !== "absolute") continue;
+      el.remove();
+      removed = true;
+    }
+    // Whole frame is the fake page: hide it and, when same-origin, its host iframe.
+    if (!removed && !body.querySelector("video")) {
+      document.documentElement.style.setProperty("display", "none", "important");
+      try { window.frameElement?.remove(); } catch {}
+    }
+  };
+  const scheduleSweep = () => {
+    if (!sweepTimer) sweepTimer = setTimeout(sweepFakeCaptcha, 150);
+  };
+
   // Auto-skip video ads and strip dynamically injected ad nodes/overlays
   const SKIP_SELECTOR = ".ytp-ad-skip-button, .ytp-skip-ad-button, .vjs-skip-ad, [class*='skip-ad'], [id*='skip-ad']";
   try {
     const observer = new MutationObserver((mutations) => {
+      scheduleSweep();
       for (const m of mutations) {
         for (const node of m.addedNodes) {
           if (!(node instanceof Element)) continue;
