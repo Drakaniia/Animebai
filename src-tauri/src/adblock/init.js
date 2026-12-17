@@ -37,8 +37,10 @@
     "dolohen.com","propu.sh","o333o.com","5gvci.com","3nbf4.com","fpyf8.com",
     "nap5k.com","madurird.com","alwingulla.com","grookilteepsou.net","upskittyan.com",
     "stoampaliy.net","otieu.com","preferencenail.com","whecloud.com","glizauvo.net",
-    "ouphorti.com","choupsee.com","vemtoutcheeg.com","couphaung.com"
+    "ouphorti.com","choupsee.com","vemtoutcheeg.com","couphaung.com",
+    "chiripaethenes.com","hai8g.com"
   ];
+  const AD_HOST_PREFIXES = ["assetproxy-raw."];
   const SAFE_HOSTS = new Set(["localhost","127.0.0.1","tauri.localhost","api.themoviedb.org","image.tmdb.org"]);
   const AD_PATH_RE = /(\/|_|\.)(pagead|adserver|adsystem|popunder|popupad|adsbygoogle|ima3\.js|prebid|vast\.xml|vmap\.xml|vast\.php|vast|vmap|vpaid|adtag|ad_tag|ad-tag|adbreak|ad_break|adverts|preroll|midroll|postroll|ad_segment|ads\.js|ad\.js|pop\.js|popup\.js|popunder\.js|show_ads|adview|adclick|trackad|adtrack|banner_ad|video_ad|videoad|sbar\.json|in-page-push|inpagepush|socialbar|social-bar|aclib|ntfc\.php|apu\.php|vignette)(\/|\?|\.|_|-|$)/i;
   const AD_LOADER_PATH_RE = /^(\/\d{1,2}\/[0-9a-f]{32}(\.js)?|\/[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{32}\.js|\/[0-9a-f]{32}\/invoke\.js|\/40[01]\/\d+|\/pfe\/current\/tag\.min\.js|\/pixel\/(ase|sbe|sbs))$/i;
@@ -55,8 +57,14 @@
       const h = u.hostname.toLowerCase().replace(/\.$/, "");
       if (SAFE_HOSTS.has(h)) return false;
       if (AD_HOSTS.some((d) => h === d || h.endsWith("." + d))) return true;
+      if (AD_HOST_PREFIXES.some((p) => h.startsWith(p))) return true;
       if (AD_LOADER_PATH_RE.test(u.pathname)) return true;
-      return AD_PATH_RE.test(u.pathname + u.search);
+      if (AD_PATH_RE.test(u.pathname + u.search)) return true;
+      // Proxied ad scripts (`/fetch?url=<ad url>`) hide the real host from the checks above.
+      for (const value of u.searchParams.values()) {
+        if (value.startsWith("http") && isAdUrl(value)) return true;
+      }
+      return false;
     } catch {
       return false;
     }
@@ -374,7 +382,7 @@
   }
 
   // Fake "verify you are human" / email-code modals injected by malvertising; the ad host rotates, so match on text.
-  const FAKE_CAPTCHA_RE = /verify you are human|confirm you.?re not a robot|not a robot|one more step|go to captcha|enter the verification code|verification steps|press (the )?(win(dows)?|⊞)\s*(key\s*)?\+\s*r|click allow to|press allow to|human verification/i;
+  const FAKE_CAPTCHA_RE = /verify you are human|confirm you.?re not a robot|not a robot|one more step|go to captcha|enter the verification code|verification steps|press (the )?(win(dows)?|⊞)\s*(key\s*)?\+\s*r|(click|press|tap)\W{0,3}allow\W{0,3}to|are you over 18|confirm your age|human verification/i;
   let sweepTimer = 0;
   const sweepFakeCaptcha = () => {
     sweepTimer = 0;

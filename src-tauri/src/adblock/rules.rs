@@ -165,7 +165,12 @@ pub(super) const AD_DOMAIN_SUFFIXES: &[&str] = &[
     "choupsee.com",
     "vemtoutcheeg.com",
     "couphaung.com",
+    "chiripaethenes.com",
+    "hai8g.com",
 ];
+
+// Rotating ad-script proxies (VidNest tunnels its push-lure script through these).
+pub(super) const AD_HOST_PREFIXES: &[&str] = &["assetproxy-raw."];
 
 pub(super) const SAFE_HOSTS: &[&str] = &[
     "localhost",

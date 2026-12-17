@@ -182,7 +182,8 @@ mod jni_bridge {
         let (Some(url), Some(source), Some(request_type)) = (read(&url), read(&source), read(&request_type)) else {
             return JNI_FALSE;
         };
-        super::matches(&url, &source, &request_type).into()
+        // Same rules as desktop: built-in rotating hosts and proxy unwrapping, then the engine.
+        crate::adblock::is_ad_request(&url, &source, &request_type).into()
     }
 
     #[unsafe(no_mangle)]

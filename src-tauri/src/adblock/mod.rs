@@ -7,7 +7,7 @@ mod rules;
 
 pub use engine::init as init_engine;
 
-use rules::{AD_DOMAIN_SUFFIXES, AD_PATH_MARKERS, SAFE_HOSTS};
+use rules::{AD_DOMAIN_SUFFIXES, AD_HOST_PREFIXES, AD_PATH_MARKERS, SAFE_HOSTS};
 
 pub const INIT_SCRIPT: &str = concat!(
     include_str!("init.js"),
@@ -112,6 +112,7 @@ pub fn is_ad_request(raw: &str, source: &str, request_type: &str) -> bool {
         if AD_DOMAIN_SUFFIXES
             .iter()
             .any(|suffix| clean == *suffix || clean.ends_with(&format!(".{suffix}")))
+            || AD_HOST_PREFIXES.iter().any(|prefix| clean.starts_with(prefix))
         {
             return true;
         }
@@ -131,6 +132,10 @@ pub fn is_ad_request(raw: &str, source: &str, request_type: &str) -> bool {
         .iter()
         .any(|marker| path_and_query.contains(marker))
         || engine::matches(trimmed, source, request_type)
+        // Proxied ad scripts (`/fetch?url=<ad url>`) hide the real host from the checks above.
+        || parsed
+            .query_pairs()
+            .any(|(_, value)| value.starts_with("http") && is_ad_request(&value, source, request_type))
 }
 
 #[tauri::command]
@@ -391,6 +396,11 @@ mod tests {
         assert!(is_ad_url("https://unknown-rotator.example/sbar.json?key=abc"));
         assert!(is_ad_url("https://unknown-rotator.example/pixel/sbe?t=1"));
         assert!(is_ad_url("https://a.cineflix.st/js/pa-YfhvAp4Y0BV8sK6K2mYZX.js"));
+        assert!(is_ad_url(
+            "https://assetproxy-raw.done-61.workers.dev/fetch?url=https%3A%2F%2Fbb.chiripaethenes.com%2Frz63yIY8itxcu%2F130989%3Fr%3Dabc"
+        ));
+        assert!(is_ad_url("https://proxy.example.workers.dev/fetch?url=https%3A%2F%2Fhai8g.com%2F4%2F11335980"));
+        assert!(!is_ad_url("https://vidproxy.earn-2.workers.dev/?url=https%3A%2F%2Fcdn.example.com%2Fmaster.m3u8"));
         assert!(!is_ad_url("https://vidfast.vc/movie/550"));
         assert!(!is_ad_url("https://vidlink.pro/script.js"));
         assert!(!is_ad_url("https://api.themoviedb.org/3/movie/550"));
