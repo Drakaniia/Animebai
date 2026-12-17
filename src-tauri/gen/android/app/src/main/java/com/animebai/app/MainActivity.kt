@@ -3,6 +3,7 @@ package com.animebai.app
 import android.Manifest
 import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -16,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Message
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
@@ -52,16 +54,16 @@ class MainActivity : TauriActivity() {
   private var adblockEnabled = true
 
   private var appWebView: WebView? = null
+  private var customView: View? = null
   private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+  private var orientationBeforeFullscreen = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
   private val fullscreenBackCallback = object : OnBackPressedCallback(false) {
     override fun handleOnBackPressed() {
       val cb = customViewCallback
       if (cb != null) {
-        customViewCallback = null
         immersiveRequested = false
-        applySystemBars(false)
-        syncFullscreenBackEnabled()
+        hideCustomView()
         cb.onCustomViewHidden()
         return
       }
@@ -83,6 +85,40 @@ class MainActivity : TauriActivity() {
     fullscreenBackCallback.isEnabled = customViewCallback != null || immersiveRequested
   }
 
+  private fun wantsImmersive() = immersiveRequested || customView != null
+
+  /** Hosts WebView element fullscreen (player buttons, trailer, stage) over the whole window. */
+  private fun showCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+    if (customView != null) {
+      callback.onCustomViewHidden()
+      return
+    }
+    customView = view
+    customViewCallback = callback
+    (window.decorView as ViewGroup).addView(
+      view,
+      ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    )
+    orientationBeforeFullscreen = requestedOrientation
+    // Already landscape (rotation-triggered fullscreen) stays unlocked so rotating back still exits.
+    if (resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) {
+      requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+    applySystemBars(true)
+    syncFullscreenBackEnabled()
+  }
+
+  // Idempotent: Back calls it before onCustomViewHidden(), which may also trigger onHideCustomView.
+  private fun hideCustomView() {
+    val view = customView ?: return
+    (window.decorView as ViewGroup).removeView(view)
+    customView = null
+    customViewCallback = null
+    requestedOrientation = orientationBeforeFullscreen
+    applySystemBars(wantsImmersive())
+    syncFullscreenBackEnabled()
+  }
+
   private inner class AndroidBridge(private val webView: WebView) {
     /** Lets the web app switch to its D-pad TV layout on Android TV / Google TV / Fire TV. */
     @JavascriptInterface
@@ -94,7 +130,7 @@ class MainActivity : TauriActivity() {
     fun setImmersive(enabled: Boolean) {
       immersiveRequested = enabled
       runOnUiThread {
-        applySystemBars(enabled)
+        applySystemBars(wantsImmersive())
         syncFullscreenBackEnabled()
       }
     }
@@ -235,14 +271,14 @@ class MainActivity : TauriActivity() {
     if (newConfig.orientation != Configuration.ORIENTATION_LANDSCAPE && immersiveRequested) {
       immersiveRequested = false
     }
-    applySystemBars(immersiveRequested)
+    applySystemBars(wantsImmersive())
     syncFullscreenBackEnabled()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (hasFocus) {
-      applySystemBars(immersiveRequested)
+      applySystemBars(wantsImmersive())
     }
   }
 
@@ -362,16 +398,13 @@ class MainActivity : TauriActivity() {
       return delegate?.onCreateWindow(view, isDialog, isUserGesture, resultMsg) ?: false
     }
 
+    // Not delegated: wry's RustWebChromeClient cancels every fullscreen request at once (issue #1).
     override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-      customViewCallback = callback
-      syncFullscreenBackEnabled()
-      delegate?.onShowCustomView(view, callback) ?: super.onShowCustomView(view, callback)
+      showCustomView(view, callback)
     }
 
     override fun onHideCustomView() {
-      customViewCallback = null
-      syncFullscreenBackEnabled()
-      delegate?.onHideCustomView() ?: super.onHideCustomView()
+      hideCustomView()
     }
 
     override fun onPermissionRequest(request: PermissionRequest) {
