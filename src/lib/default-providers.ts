@@ -71,7 +71,7 @@ export const DEFAULT_PROVIDERS: readonly SourceProvider[] = [
   },
 ];
 
-export const DEFAULT_SERVER_ID = "builtin-megaplay";
+export const DEFAULT_SERVER_ID = "builtin-vidnest-pahe";
 
 /** Full anime sites: none take AniList ids, so the watch page links to their search. */
 export const ANIME_SITES: ReadonlyArray<{ name: string; searchUrl: string }> = [
