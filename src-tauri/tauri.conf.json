@@ -42,7 +42,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBM0UzRDkyQURBNTQwQjgKUldTNFFLV3RrajArT2xyVW16VVR6Y1FrTmQvTWVHZG8wV2ZsZzU3dllwOVhicDVqb0R0VHBNcisK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYzRjVDODk5QUI5QzZDNTQKUldSVWJKeXJtY2oxWXlpaWdOVjd5dSt3WU5MVnBPZUhieCsyaWlNV0x2cHRlVVhZTEJDZDRhWmcK",
       "endpoints": [
         "https://github.com/Drakaniia/Animebai/releases/latest/download/latest.json"
       ]
