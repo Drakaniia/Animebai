@@ -53,6 +53,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "animebai"
+version = "0.8.1"
+dependencies = [
+ "aes",
+ "axum",
+ "cbc",
+ "futures-util",
+ "reqwest 0.12.28",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-process",
+ "tauri-plugin-updater",
+ "tokio",
+ "tokio-util",
+ "tower-http",
+ "url",
+ "uuid",
+ "webview2-com",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2375,34 +2403,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "animebai"
-version = "0.8.1"
-dependencies = [
- "aes",
- "axum",
- "cbc",
- "futures-util",
- "reqwest 0.12.28",
- "roxmltree",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-process",
- "tauri-plugin-updater",
- "tokio",
- "tokio-util",
- "tower-http",
- "url",
- "uuid",
- "webview2-com",
- "windows",
- "windows-core",
 ]
 
 [[package]]
