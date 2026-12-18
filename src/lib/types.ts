@@ -77,6 +77,10 @@ export interface StreamSource {
   subtitles?: SubtitleTrack[];
 }
 
+export interface RelatedMedia extends MediaItem {
+  relation: string;
+}
+
 export interface MediaDetail extends MediaItem {
   tagline: string;
   runtime: number | null;
@@ -87,6 +91,7 @@ export interface MediaDetail extends MediaItem {
   cast: CastMember[];
   trailerKey: string | null;
   seasons: SeasonSummary[];
+  relations: RelatedMedia[];
   recommendations: MediaItem[];
 }
 

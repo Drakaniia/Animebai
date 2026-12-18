@@ -329,6 +329,10 @@
         />
       {/if}
 
+      {#if detail.relations.length > 0}
+        <MediaRow title="Prequels & Sequels" items={detail.relations} />
+      {/if}
+
       <WatchDetails {detail} />
 
       {#if detail.recommendations.length > 0}

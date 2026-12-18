@@ -1,4 +1,4 @@
-import type { CastMember, Episode, Genre, MediaDetail, MediaItem, MediaType } from "./types.ts";
+import type { CastMember, Episode, Genre, MediaDetail, MediaItem, MediaType, RelatedMedia } from "./types.ts";
 
 const ANILIST_URL = "https://graphql.anilist.co";
 
@@ -205,6 +205,11 @@ export async function fetchHomeCatalog(now = new Date()): Promise<HomeCatalog> {
   };
 }
 
+interface RawRelationEdge {
+  relationType: string | null;
+  node: (RawMedia & { type?: string | null }) | null;
+}
+
 interface RawDetail extends RawMedia {
   episodes: number | null;
   duration: number | null;
@@ -217,7 +222,39 @@ interface RawDetail extends RawMedia {
       voiceActors: Array<{ name: { full: string } }>;
     }>;
   } | null;
+  relations: { edges: RawRelationEdge[] } | null;
   recommendations: { nodes: Array<{ mediaRecommendation: RawMedia | null }> } | null;
+}
+
+const RELATION_LABELS: Record<string, string> = {
+  PREQUEL: "Prequel",
+  SEQUEL: "Sequel",
+  PARENT: "Parent Story",
+  SIDE_STORY: "Side Story",
+  SPIN_OFF: "Spin-Off",
+  ALTERNATIVE: "Alternative",
+  SUMMARY: "Summary",
+  COMPILATION: "Compilation",
+  CONTAINS: "Contains",
+  OTHER: "Related",
+};
+const RELATION_ORDER = Object.keys(RELATION_LABELS);
+
+/** Filters AniList relation edges to anime entries, sorted with prequels/sequels first and deduplicated by id. */
+export function mapRelations(edges: RawRelationEdge[] | null | undefined): RelatedMedia[] {
+  const valid = (edges ?? []).filter(
+    (e): e is { relationType: string; node: RawMedia & { type: string } } =>
+      !!e.node && e.node.type === "ANIME" && !!e.relationType && e.relationType in RELATION_LABELS,
+  );
+  valid.sort((a, b) => RELATION_ORDER.indexOf(a.relationType) - RELATION_ORDER.indexOf(b.relationType));
+  const seen = new Set<number>();
+  const out: RelatedMedia[] = [];
+  for (const edge of valid) {
+    if (seen.has(edge.node.id)) continue;
+    seen.add(edge.node.id);
+    out.push({ ...mapMedia(edge.node), relation: RELATION_LABELS[edge.relationType] });
+  }
+  return out;
 }
 
 const DETAIL_QUERY = `query ($id: Int) { Media(id: $id, type: ANIME) {
@@ -226,6 +263,9 @@ const DETAIL_QUERY = `query ($id: Int) { Media(id: $id, type: ANIME) {
   characters(sort: [ROLE, RELEVANCE, ID], perPage: 12) {
     edges { node { id name { full } image { medium } } voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) { name { full } } }
   }
+  relations { edges { relationType(version: 2) node {
+    type id format title { english romaji native } coverImage { extraLarge } bannerImage startDate { year month day } averageScore genres
+  } } }
   recommendations(sort: RATING_DESC, perPage: 12) { nodes { mediaRecommendation {
     id format title { english romaji native } coverImage { extraLarge } bannerImage startDate { year month day } averageScore genres
   } } }
@@ -315,6 +355,7 @@ export async function fetchMediaDetail(id: number): Promise<MediaDetail> {
       item.mediaType === "tv"
         ? [{ seasonNumber: 1, name: "Episodes", episodeCount: epCount, airDate: item.releaseDate || null, posterPath: item.posterPath }]
         : [],
+    relations: mapRelations(raw.relations?.edges),
     recommendations: mapAll(
       (raw.recommendations?.nodes ?? []).map((n) => n.mediaRecommendation).filter((m): m is RawMedia => !!m),
     ),
@@ -346,6 +387,23 @@ export function buildEpisodes(
       voteAverage: 0,
     };
   });
+}
+
+export interface EpisodeRange {
+  start: number;
+  end: number;
+  label: string;
+}
+
+/** Splits 1..total into chunks of `size` (only when `total > size`) for long-running anime jump pills. */
+export function episodeRanges(total: number, size = 50): EpisodeRange[] {
+  if (total <= size || size <= 0) return [];
+  const ranges: EpisodeRange[] = [];
+  for (let start = 1; start <= total; start += size) {
+    const end = Math.min(total, start + size - 1);
+    ranges.push({ start, end, label: `${start}–${end}` });
+  }
+  return ranges;
 }
 
 export async function fetchSeasonEpisodes(id: number): Promise<Episode[]> {

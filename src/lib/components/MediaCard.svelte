@@ -8,12 +8,14 @@
     item,
     progressRatio = 0,
     subtitle = "",
+    badge = "",
     href = "",
     rank = 0,
   }: {
     item: MediaItem;
     progressRatio?: number;
     subtitle?: string;
+    badge?: string;
     href?: string;
     rank?: number;
   } = $props();
@@ -65,6 +67,9 @@
     {/if}
 
     <div class="of-media-card__logo">
+      {#if badge}
+        <span class="of-media-card__badge">{badge}</span>
+      {/if}
       <span class="of-media-card__title-fallback">{item.title}</span>
     </div>
 
@@ -229,6 +234,20 @@
   .of-media-card:hover .of-media-card__logo,
   .of-media-card:focus-within .of-media-card__logo {
     opacity: 0;
+  }
+
+  .of-media-card__badge {
+    display: inline-block;
+    margin-bottom: 4px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(91, 124, 255, 0.9);
+    color: #fff;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    line-height: 1.2;
   }
 
   .of-media-card__title-fallback {

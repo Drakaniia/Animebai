@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildEpisodes, dateRange, episodeCount, EXPLORE_CHANNELS, mapMedia, resolveEpisodeCount, stripHtml } from "./anilist.ts";
+import { buildEpisodes, dateRange, episodeCount, episodeRanges, EXPLORE_CHANNELS, mapMedia, mapRelations, resolveEpisodeCount, stripHtml } from "./anilist.ts";
 
 describe("anilist mapping", () => {
   it("maps format to media type and prefers the English title", () => {
@@ -61,5 +61,47 @@ describe("anilist mapping", () => {
   it("defines studio channels with unique AniList ids", () => {
     assert.ok(EXPLORE_CHANNELS.length > 0);
     assert.equal(new Set(EXPLORE_CHANNELS.map((c) => c.companyId)).size, EXPLORE_CHANNELS.length);
+  });
+
+  it("filters anime relations, orders prequel/sequel first, and deduplicates by id", () => {
+    const node = (id: number, type: string, format = "TV") => ({
+      type,
+      id,
+      idMal: null,
+      format,
+      title: { english: `Title ${id}`, romaji: null, native: null },
+      description: null,
+      coverImage: null,
+      bannerImage: null,
+      startDate: null,
+      averageScore: null,
+      genres: null,
+      trailer: null,
+    });
+    const out = mapRelations([
+      { relationType: "ADAPTATION", node: node(1, "MANGA") },
+      { relationType: "SIDE_STORY", node: node(2, "ANIME", "MOVIE") },
+      { relationType: "SEQUEL", node: node(3, "ANIME") },
+      { relationType: "PREQUEL", node: node(4, "ANIME") },
+      { relationType: "OTHER", node: node(3, "ANIME") },
+      { relationType: "CHARACTER", node: node(5, "ANIME") },
+    ]);
+    assert.deepEqual(
+      out.map((r) => [r.id, r.relation, r.mediaType]),
+      [
+        [4, "Prequel", "tv"],
+        [3, "Sequel", "tv"],
+        [2, "Side Story", "movie"],
+      ],
+    );
+  });
+
+  it("chunks episode ranges only when count exceeds chunk size", () => {
+    assert.deepEqual(episodeRanges(50), []);
+    assert.deepEqual(episodeRanges(120), [
+      { start: 1, end: 50, label: "1–50" },
+      { start: 51, end: 100, label: "51–100" },
+      { start: 101, end: 120, label: "101–120" },
+    ]);
   });
 });

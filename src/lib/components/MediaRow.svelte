@@ -8,7 +8,7 @@
     ranked = false,
   }: {
     title: string;
-    items: MediaItem[];
+    items: Array<MediaItem & { relation?: string }>;
     ranked?: boolean;
   } = $props();
 
@@ -62,7 +62,7 @@
       bind:this={scroller}
     >
       {#each items as item, idx (`${item.mediaType}-${item.id}-${idx}`)}
-        <MediaCard {item} rank={ranked ? idx + 1 : 0} />
+        <MediaCard {item} badge={item.relation ?? ""} subtitle={item.relation ?? ""} rank={ranked ? idx + 1 : 0} />
       {/each}
     </div>
   </div>
