@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { mediaImage } from "#lib/anilist";
+  import { episodeRanges, mediaImage } from "#lib/anilist";
+  import Sheet from "#lib/components/ui/Sheet.svelte";
   import type { Episode, SeasonSummary } from "#lib/types";
 
   let {
@@ -19,21 +20,113 @@
     error: string;
     onSelect: (season: number, episode: number) => void;
   } = $props();
+
+  const CHUNK_SIZE = 50;
+  let modalOpen = $state(false);
+  let manualRange = $state<number | "all" | null>(null);
+
+  const ranges = $derived(episodeRanges(episodes.length, CHUNK_SIZE));
+  const defaultRangeIndex = $derived(
+    ranges.length > 0 ? Math.min(ranges.length - 1, Math.floor(Math.max(0, selectedEpisode - 1) / CHUNK_SIZE)) : 0,
+  );
+  const activeRange = $derived(manualRange === "all" ? "all" : (manualRange ?? defaultRangeIndex));
+  const visibleEpisodes = $derived.by(() => {
+    if (ranges.length === 0 || (activeRange === "all" && modalOpen)) return episodes;
+    const idx = activeRange === "all" ? defaultRangeIndex : Math.min(ranges.length - 1, activeRange);
+    const range = ranges[idx];
+    return episodes.slice(range.start - 1, range.end);
+  });
+
+  $effect(() => {
+    episodes;
+    manualRange = null;
+  });
+
+  function pickEpisode(epNumber: number) {
+    onSelect(selectedSeason, epNumber);
+    modalOpen = false;
+  }
 </script>
+
+{#snippet rangeBar(allowAll: boolean)}
+  {#if ranges.length > 0}
+    <div class="range-pills" role="tablist" aria-label="Episode ranges">
+      {#each ranges as r, idx (r.label)}
+        <button
+          type="button"
+          class:active={activeRange === idx}
+          onclick={() => (manualRange = idx)}
+        >
+          {r.label}
+        </button>
+      {/each}
+      {#if allowAll}
+        <button
+          type="button"
+          class:active={activeRange === "all"}
+          onclick={() => (manualRange = "all")}
+        >
+          All
+        </button>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet episodeGrid(list: Episode[])}
+  <div class="episode-grid">
+    {#each list as ep (ep.id)}
+      <button
+        type="button"
+        class="ep-card"
+        class:active={ep.episodeNumber === selectedEpisode}
+        onclick={() => pickEpisode(ep.episodeNumber)}
+      >
+        <div class="ep-still">
+          {#if mediaImage(ep.stillPath)}
+            <img src={mediaImage(ep.stillPath)} alt="" width="112" height="63" loading="lazy" />
+          {:else}
+            <span>E{ep.episodeNumber}</span>
+          {/if}
+        </div>
+        <div class="ep-info">
+          <strong>{ep.episodeNumber}. {ep.name}</strong>
+          {#if ep.runtime}
+            <small>{ep.runtime}m</small>
+          {/if}
+          {#if ep.overview}
+            <p>{ep.overview}</p>
+          {/if}
+        </div>
+      </button>
+    {/each}
+  </div>
+{/snippet}
 
 <section class="episodes-section">
   <div class="season-bar">
     <h2>EPISODES</h2>
-    <div class="season-pills">
-      {#each seasons as season (season.seasonNumber)}
+    <div class="season-actions">
+      <div class="season-pills">
+        {#each seasons as season (season.seasonNumber)}
+          <button
+            type="button"
+            class:active={selectedSeason === season.seasonNumber}
+            onclick={() => onSelect(season.seasonNumber, 1)}
+          >
+            {season.name}
+          </button>
+        {/each}
+      </div>
+      {#if !loading && !error && episodes.length > 0}
         <button
           type="button"
-          class:active={selectedSeason === season.seasonNumber}
-          onclick={() => onSelect(season.seasonNumber, 1)}
+          class="view-all-btn"
+          onclick={() => (modalOpen = true)}
         >
-          {season.name}
+          View all ({episodes.length})
         </button>
-      {/each}
+      {/if}
     </div>
   </div>
 
@@ -44,35 +137,17 @@
       <p>{error}</p>
     </div>
   {:else if episodes.length > 0}
-    <div class="episode-grid">
-      {#each episodes as ep (ep.id)}
-        <button
-          type="button"
-          class="ep-card"
-          class:active={ep.episodeNumber === selectedEpisode}
-          onclick={() => onSelect(selectedSeason, ep.episodeNumber)}
-        >
-          <div class="ep-still">
-            {#if mediaImage(ep.stillPath)}
-              <img src={mediaImage(ep.stillPath)} alt="" width="112" height="63" loading="lazy" />
-            {:else}
-              <span>E{ep.episodeNumber}</span>
-            {/if}
-          </div>
-          <div class="ep-info">
-            <strong>{ep.episodeNumber}. {ep.name}</strong>
-            {#if ep.runtime}
-              <small>{ep.runtime}m</small>
-            {/if}
-            {#if ep.overview}
-              <p>{ep.overview}</p>
-            {/if}
-          </div>
-        </button>
-      {/each}
+    {@render rangeBar(false)}
+    <div class="episodes-scroll">
+      {@render episodeGrid(visibleEpisodes)}
     </div>
   {/if}
 </section>
+
+<Sheet bind:open={modalOpen} title="Episodes ({episodes.length})" wide>
+  {@render rangeBar(true)}
+  {@render episodeGrid(visibleEpisodes)}
+</Sheet>
 
 <style>
   .episodes-section { margin-top: 1.75rem; }
@@ -97,13 +172,27 @@
     font-size: 1.2rem;
   }
 
-  .season-pills {
+  .season-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .season-pills,
+  .range-pills {
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem;
   }
 
-  .season-pills button {
+  .range-pills {
+    margin-bottom: 0.75rem;
+  }
+
+  .season-pills button,
+  .range-pills button,
+  .view-all-btn {
     padding: 0.38rem 0.78rem;
     border-radius: 999px;
     border: 1px solid var(--border);
@@ -113,10 +202,23 @@
     color: var(--text-muted);
   }
 
-  .season-pills button.active {
+  .view-all-btn:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+
+  .season-pills button.active,
+  .range-pills button.active {
     background: var(--accent);
     border-color: var(--accent);
     color: #fff;
+  }
+
+  .episodes-scroll {
+    max-height: 360px;
+    overflow-y: auto;
+    padding-right: 0.25rem;
+    overscroll-behavior: contain;
   }
 
   .episode-grid {
@@ -182,7 +284,9 @@
   @media (max-width: 680px) {
     .episode-grid { grid-template-columns: 1fr; }
     .ep-still { flex: 0 0 100px; }
-    .season-pills button {
+    .season-pills button,
+    .range-pills button,
+    .view-all-btn {
       min-height: 44px;
       display: inline-flex;
       align-items: center;

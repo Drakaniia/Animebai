@@ -4,8 +4,9 @@
   let {
     open = $bindable(false),
     title,
+    wide = false,
     children,
-  }: { open?: boolean; title: string; children: Snippet } = $props();
+  }: { open?: boolean; title: string; wide?: boolean; children: Snippet } = $props();
 
   let dialog: HTMLDialogElement;
 
@@ -18,6 +19,7 @@
 <dialog
   bind:this={dialog}
   class="sheet material"
+  class:wide
   aria-label={title}
   onclose={() => (open = false)}
   onclick={(e) => e.target === dialog && (open = false)}
@@ -35,6 +37,18 @@
     transition: opacity 200ms ease-out, transform 260ms var(--ease-out), overlay 260ms allow-discrete, display 260ms allow-discrete;
     opacity: 0;
     transform: scale(0.96);
+  }
+  .sheet.wide {
+    width: min(56rem, calc(100vw - 2rem));
+    max-height: 85dvh;
+  }
+  .sheet.wide[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  .sheet.wide .body {
+    min-height: 0;
+    overflow-y: auto;
   }
   .sheet[open] { opacity: 1; transform: none; }
   @starting-style { .sheet[open] { opacity: 0; transform: scale(0.96); } }
