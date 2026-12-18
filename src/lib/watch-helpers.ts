@@ -1,5 +1,6 @@
 import type { DownloadItem } from "#lib/downloads.svelte";
 import { prioritizeDefaultServer, resolveAllStreams } from "#lib/providers";
+import { sessionServerHealth } from "#lib/server-health";
 import type { Episode, MediaDetail, SourceProvider, StreamSource } from "#lib/types";
 
 /** Servers confirmed to play, best first. Everything else keeps its list order after these. */
@@ -67,8 +68,9 @@ export async function loadOrderedStreams(opts: {
   // Use a fixed known-good order instead (stable for the rest); a pinned server still goes first.
   const auto = [...AUTO_SERVER_ORDER].reverse().reduce(prioritizeDefaultServer, res.streams);
   const preferred = prioritizeDefaultServer(auto, defaultServerId);
-  const streams = party
+  const ordered = party
     ? [...preferred.filter((s) => s.kind !== "embed"), ...preferred.filter((s) => s.kind === "embed")]
     : preferred;
+  const streams = sessionServerHealth.order(ordered);
   return { streams, errors: res.errors };
 }

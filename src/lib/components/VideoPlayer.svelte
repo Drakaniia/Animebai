@@ -18,6 +18,8 @@
     type SubtitleCue,
   } from "#lib/subtitles";
   import { isAndroidTv, remoteKeys } from "#lib/tv";
+  import { nextFallbackSource, sessionServerHealth } from "#lib/server-health";
+  import { toasts } from "#lib/components/ui/toast.svelte";
   import type { StreamSource, SubtitleTrack } from "#lib/types";
   import { attachVideoSource, type HlsLevelInfo } from "#lib/video-attach";
   import { watchParty } from "#lib/watch-party.svelte";
@@ -64,9 +66,13 @@
   const embedClock = new EmbedClock();
   let clockState = $state(embedClock.snapshot(0));
 
+  const LOAD_TIMEOUT_MS = 9000;
+  const STALL_TIMEOUT_MS = 10000;
+
   let hlsInstance: Hls | null = null;
   let lastSavedTime = 0;
   let pendingBlobUrls: string[] = [];
+  const triedIds = new Set<string>();
 
   const allSources = $derived(sources);
   const activeSource = $derived(
@@ -97,9 +103,29 @@
     const idx = allSources.findIndex((s) => s.id === activeSource?.id);
     const next = allSources[(idx + 1) % allSources.length];
     if (next) {
+      triedIds.delete(next.id);
       selectedId = next.id;
       errorMessage = "";
     }
+  }
+
+  function handlePlaybackFailure(reason: string) {
+    if (offline || !activeSource) {
+      errorMessage = reason;
+      return;
+    }
+    if (triedIds.has(activeSource.id)) return;
+    triedIds.add(activeSource.id);
+    sessionServerHealth.markFailed(activeSource);
+
+    const next = nextFallbackSource(allSources, triedIds);
+    if (next) {
+      toasts.show(`${activeSource.label} failed — switching to ${next.label}`, "info", 3000);
+      selectedId = next.id;
+      errorMessage = "";
+      return;
+    }
+    errorMessage = reason;
   }
 
   function cleanupHls() {
@@ -117,6 +143,7 @@
   }
 
   $effect(() => {
+    triedIds.clear();
     const first = sources[0];
     if (first) selectedId = first.id;
     else if (!allSources.some((s) => s.id === selectedId)) selectedId = allSources[0]?.id ?? "";
@@ -135,6 +162,54 @@
 
     if (!src || src.kind === "embed" || !el) return;
 
+    let loadTimer: ReturnType<typeof setTimeout> | null = null;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimers = () => {
+      if (loadTimer) {
+        clearTimeout(loadTimer);
+        loadTimer = null;
+      }
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+
+    const onReady = () => {
+      clearTimers();
+      if (!offline) sessionServerHealth.markHealthy(src);
+    };
+    const onProgressEvent = () => clearTimers();
+    const onStall = () => {
+      if (offline || el.paused || stallTimer) return;
+      stallTimer = setTimeout(() => {
+        stallTimer = null;
+        handlePlaybackFailure(`${src.label} stalled during playback.`);
+      }, STALL_TIMEOUT_MS);
+    };
+    const onPause = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+
+    if (!offline) {
+      loadTimer = setTimeout(() => {
+        loadTimer = null;
+        handlePlaybackFailure(`${src.label} timed out while loading.`);
+      }, LOAD_TIMEOUT_MS);
+    }
+
+    el.addEventListener("canplay", onReady);
+    el.addEventListener("playing", onReady);
+    el.addEventListener("timeupdate", onProgressEvent);
+    el.addEventListener("waiting", onStall);
+    el.addEventListener("stalled", onStall);
+    el.addEventListener("pause", onPause);
+    el.addEventListener("ended", onPause);
+
     const attached = attachVideoSource(
       el,
       src,
@@ -145,13 +220,22 @@
           currentLevel = -1;
         },
         onError: (msg) => {
-          errorMessage = msg;
+          clearTimers();
+          handlePlaybackFailure(msg);
         },
       },
     );
     hlsInstance = attached.hls;
 
     return () => {
+      clearTimers();
+      el.removeEventListener("canplay", onReady);
+      el.removeEventListener("playing", onReady);
+      el.removeEventListener("timeupdate", onProgressEvent);
+      el.removeEventListener("waiting", onStall);
+      el.removeEventListener("stalled", onStall);
+      el.removeEventListener("pause", onPause);
+      el.removeEventListener("ended", onPause);
       attached.destroy();
       cleanupHls();
     };
@@ -339,9 +423,11 @@
             if (hasNextEpisode && onNextEpisode) onNextEpisode();
           }}
           onerror={() => {
-            errorMessage = offline
-              ? "Could not play this offline copy. Try downloading it again."
-              : "Video element failed to play this URL. Try another server.";
+            handlePlaybackFailure(
+              offline
+                ? "Could not play this offline copy. Try downloading it again."
+                : "Video element failed to play this URL. Try another server.",
+            );
           }}
         >
           {#if resolvedSubUrl}
@@ -397,7 +483,7 @@
       {activeSubIndex}
       showSubtitles={appStore.settings.showSubtitleControls !== false}
       {hasNextEpisode}
-      onSelectSource={(id) => { selectedId = id; errorMessage = ""; }}
+      onSelectSource={(id) => { triedIds.delete(id); selectedId = id; errorMessage = ""; }}
       onSelectQuality={setQuality}
       onSelectSubtitle={(idx) => (activeSubIndex = idx)}
       onSubtitleFile={handleSubtitleFile}
