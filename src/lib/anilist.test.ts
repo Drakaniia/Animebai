@@ -49,6 +49,29 @@ describe("anilist mapping", () => {
     assert.equal(eps[2].episodeNumber, 3);
   });
 
+  it("enriches missing episode thumbnails, titles, and overviews from AniZip while preferring AniList", () => {
+    const eps = buildEpisodes(
+      3,
+      [{ title: "Episode 1 - AniList Title", thumbnail: "al1.jpg" }],
+      null,
+      {
+        "1": { title: { en: "AniZip Title 1" }, image: "az1.jpg", overview: "Ep 1 desc", runtime: 24 },
+        "2": { title: { "x-jat": "Romaji Title 2" }, image: "az2.jpg", summary: "Ep 2 summary", length: 23, airdate: "2020-01-08" },
+      },
+    );
+    assert.equal(eps[0].name, "AniList Title");
+    assert.equal(eps[0].stillPath, "al1.jpg");
+    assert.equal(eps[0].overview, "Ep 1 desc");
+    assert.equal(eps[0].runtime, 24);
+    assert.equal(eps[1].name, "Romaji Title 2");
+    assert.equal(eps[1].stillPath, "az2.jpg");
+    assert.equal(eps[1].overview, "Ep 2 summary");
+    assert.equal(eps[1].runtime, 23);
+    assert.equal(eps[1].airDate, "2020-01-08");
+    assert.equal(eps[2].name, "Episode 3");
+    assert.equal(eps[2].stillPath, null);
+  });
+
   it("builds exclusive FuzzyDateInt ranges for month, year and period filters", () => {
     const now = new Date("2026-12-16T00:00:00Z");
     assert.deepEqual(dateRange({ query: "", mediaType: "all", year: "2024", month: 2 }, now), { from: 20240200, to: 20240232 });

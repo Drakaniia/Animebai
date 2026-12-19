@@ -24,6 +24,7 @@
   const CHUNK_SIZE = 50;
   let modalOpen = $state(false);
   let manualRange = $state<number | "all" | null>(null);
+  let brokenStills = $state<Record<number, boolean>>({});
 
   const ranges = $derived(episodeRanges(episodes.length, CHUNK_SIZE));
   const defaultRangeIndex = $derived(
@@ -40,6 +41,7 @@
   $effect(() => {
     episodes;
     manualRange = null;
+    brokenStills = {};
   });
 
   function pickEpisode(epNumber: number) {
@@ -83,8 +85,15 @@
         onclick={() => pickEpisode(ep.episodeNumber)}
       >
         <div class="ep-still">
-          {#if mediaImage(ep.stillPath)}
-            <img src={mediaImage(ep.stillPath)} alt="" width="112" height="63" loading="lazy" />
+          {#if mediaImage(ep.stillPath) && !brokenStills[ep.id]}
+            <img
+              src={mediaImage(ep.stillPath)}
+              alt=""
+              width="112"
+              height="63"
+              loading="lazy"
+              onerror={() => (brokenStills[ep.id] = true)}
+            />
           {:else}
             <span>E{ep.episodeNumber}</span>
           {/if}

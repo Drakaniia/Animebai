@@ -298,6 +298,19 @@ export function episodeCount(raw: Pick<RawDetail, "format" | "episodes" | "nextA
 
 const JIKAN_URL = "https://api.jikan.moe/v4/anime/";
 const jikanCache = new Map<number, Promise<number | null>>();
+const ANIZIP_URL = "https://api.ani.zip/mappings?anilist_id=";
+const anizipCache = new Map<number, Promise<Record<string, AniZipEpisode> | null>>();
+
+export interface AniZipEpisode {
+  title?: Record<string, string | undefined>;
+  overview?: string;
+  summary?: string;
+  image?: string;
+  runtime?: number;
+  length?: number;
+  airDate?: string;
+  airdate?: string;
+}
 
 /** MyAnimeList's total episode count via Jikan; null when unknown or the request fails. */
 function fetchJikanEpisodes(malId: number): Promise<number | null> {
@@ -312,6 +325,22 @@ function fetchJikanEpisodes(malId: number): Promise<number | null> {
         return null;
       });
     jikanCache.set(malId, pending);
+  }
+  return pending;
+}
+
+/** Per-episode metadata (thumbnails, titles, overviews) from AniZip; null on failure so AniList data still renders. */
+function fetchAniZipEpisodes(anilistId: number): Promise<Record<string, AniZipEpisode> | null> {
+  let pending = anizipCache.get(anilistId);
+  if (!pending) {
+    pending = fetch(`${ANIZIP_URL}${anilistId}`, { signal: AbortSignal.timeout(5000) })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((body: { episodes?: Record<string, AniZipEpisode> } | null) => body?.episodes ?? null)
+      .catch(() => {
+        anizipCache.delete(anilistId);
+        return null;
+      });
+    anizipCache.set(anilistId, pending);
   }
   return pending;
 }
@@ -362,11 +391,12 @@ export async function fetchMediaDetail(id: number): Promise<MediaDetail> {
   };
 }
 
-/** Builds 1..N episodes, titling/thumbnailing those AniList lists as "Episode N - Title". */
+/** Builds 1..N episodes, merging AniList `streamingEpisodes` with optional AniZip metadata. */
 export function buildEpisodes(
   count: number,
   streaming: RawDetail["streamingEpisodes"],
   runtime: number | null,
+  anizip: Record<string, AniZipEpisode> | null = null,
 ): Episode[] {
   const known = new Map<number, { name: string; still: string | null }>();
   for (const ep of streaming ?? []) {
@@ -375,15 +405,18 @@ export function buildEpisodes(
   }
   return Array.from({ length: count }, (_, i) => {
     const n = i + 1;
+    const al = known.get(n);
+    const az = anizip?.[String(n)];
+    const azTitle = az?.title?.en?.trim() || az?.title?.["x-jat"]?.trim() || az?.title?.ja?.trim() || "";
     return {
       id: n,
       seasonNumber: 1,
       episodeNumber: n,
-      name: known.get(n)?.name || `Episode ${n}`,
-      overview: "",
-      stillPath: known.get(n)?.still ?? null,
-      runtime,
-      airDate: null,
+      name: al?.name || azTitle || `Episode ${n}`,
+      overview: (az?.overview || az?.summary || "").trim(),
+      stillPath: al?.still || az?.image || null,
+      runtime: runtime ?? az?.runtime ?? az?.length ?? null,
+      airDate: az?.airDate || az?.airdate || null,
       voteAverage: 0,
     };
   });
@@ -408,7 +441,11 @@ export function episodeRanges(total: number, size = 50): EpisodeRange[] {
 
 export async function fetchSeasonEpisodes(id: number): Promise<Episode[]> {
   const raw = await fetchRawDetail(id);
-  return buildEpisodes(await resolveEpisodeCount(raw), raw.streamingEpisodes, raw.duration);
+  const [count, anizip] = await Promise.all([
+    resolveEpisodeCount(raw),
+    raw.format === "MOVIE" ? Promise.resolve(null) : fetchAniZipEpisodes(id),
+  ]);
+  return buildEpisodes(count, raw.streamingEpisodes, raw.duration, anizip);
 }
 
 const SORTS: Record<SortKey, string> = { popular: "POPULARITY_DESC", views: "TRENDING_DESC", rating: "SCORE_DESC" };
