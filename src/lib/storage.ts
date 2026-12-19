@@ -97,7 +97,7 @@ export function loadSettings(
   return {
     useRustProxy: saved.useRustProxy ?? true,
     adblockEnabled: saved.adblockEnabled ?? true,
-    showServerPicker: saved.showServerPicker ?? false,
+    showServerPicker: saved.showServerPicker ?? true,
     defaultServerId: saved.defaultServerId?.trim() ?? DEFAULT_SERVER_ID,
     defaultDownloadQuality:
       saved.defaultDownloadQuality && DOWNLOAD_QUALITIES.has(saved.defaultDownloadQuality)
