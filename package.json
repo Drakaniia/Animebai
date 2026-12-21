@@ -1,6 +1,6 @@
 {
   "name": "animebai",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "description": "Cross-platform Tauri v2 anime app for desktop and mobile",
   "type": "module",
   "imports": {
