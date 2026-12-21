@@ -226,6 +226,11 @@ mod tests {
             "https://vidlink.pro/anime/21/1/sub",
             "https://vidnest.fun/anime/21/1/sub",
             "https://vidnest.fun/animepahe/21/1/sub",
+            "https://kuroko.cc/embed/ani/104578/2/sub",
+            "https://vidhawk.buzz/embed/ani/104578/2/dub",
+            "https://vidnest.fun/tv/1429/3/14",
+            "https://player.vidzee.wtf/embed/tv/1429/3/14",
+            "https://vidrock.net/tv/1429/3/14",
             "https://animekai.be/browse",
             "https://animewave.to/filter",
             "https://hianime.win/search",
@@ -235,6 +240,7 @@ mod tests {
             assert!(!engine_blocks(&engine, embed, app, "sub_frame"), "blocks embed {embed}");
         }
         for api in [
+            "https://api.ani.zip/mappings?anilist_id=104578",
             "https://api.jikan.moe/v4/anime/21",
             "https://api.themoviedb.org/3/movie/550",
             "https://opensubtitles-v3.strem.io/subtitles/series/tt0903747:1:2.json",

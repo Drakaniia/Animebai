@@ -72,6 +72,16 @@ describe("anilist mapping", () => {
     assert.equal(eps[2].stillPath, null);
   });
 
+  it("uses split-season metadata when AniList returns the entire series", () => {
+    const streaming = [1, 2, 3].map(n => ({ title: "Episode " + n + " - Original season", thumbnail: "wrong.jpg" }));
+    const episodes = buildEpisodes(2, streaming, 24, {
+      "2": { seasonNumber: 3, episodeNumber: 14, title: { en: "Thunder Spears" }, image: "correct.jpg" },
+    });
+    assert.equal(episodes[1].name, "Thunder Spears");
+    assert.equal(episodes[1].stillPath, "correct.jpg");
+    assert.equal(episodes[1].episodeNumber, 2);
+  });
+
   it("builds exclusive FuzzyDateInt ranges for month, year and period filters", () => {
     const now = new Date("2026-12-16T00:00:00Z");
     assert.deepEqual(dateRange({ query: "", mediaType: "all", year: "2024", month: 2 }, now), { from: 20240200, to: 20240232 });

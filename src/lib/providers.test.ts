@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { tmdbMapping } from "./anilist.ts";
 import { DEFAULT_PROVIDERS } from "./default-providers.ts";
 import {
   detectStreamKind,
@@ -35,10 +36,40 @@ describe("automatic servers", () => {
     assert.equal(loadSettings(memoryStorage()).providers[0].enabled, true);
   });
 
+  it("keeps anime episode numbers separate from full TV seasons", async () => {
+    const data = {
+      mappings: { anilist_id: 104578, type: "TV", themoviedb_id: "1429" },
+      episodes: { "2": { seasonNumber: 3, episodeNumber: 14 } },
+    };
+    const mapped = tmdbMapping(data, 104578, "tv", 2);
+    assert.deepEqual(mapped, { id: 1429, season: 3, episode: 14 });
+    const ctx = {
+      tmdbId: 104578, imdbId: null, malId: 38524, mediaType: "tv" as const,
+      title: "Attack on Titan Season 3 Part 2", season: 1, episode: 2,
+    };
+    const { streams } = await resolveAllStreams([...DEFAULT_PROVIDERS], { ...ctx, mapped }, false);
+    assert.deepEqual(streams.slice(-7).map(s => s.url), [
+      "https://kuroko.cc/embed/ani/104578/2/sub",
+      "https://kuroko.cc/embed/ani/104578/2/dub",
+      "https://vidhawk.buzz/embed/ani/104578/2/sub",
+      "https://vidhawk.buzz/embed/ani/104578/2/dub",
+      "https://vidnest.fun/tv/1429/3/14",
+      "https://player.vidzee.wtf/embed/tv/1429/3/14",
+      "https://vidrock.net/tv/1429/3/14",
+    ]);
+    assert.equal(prioritizeDefaultServer(streams.slice().reverse(), "builtin-kuroko")[0].providerId, "builtin-kuroko");
+    assert.equal(tmdbMapping(data, 104578, "tv", 3), undefined);
+    assert.equal(tmdbMapping(data, 104578, "movie", 2), undefined);
+    assert.equal(tmdbMapping(data, 21, "tv", 2), undefined);
+    assert.equal(tmdbMapping(null, 104578, "tv", 2), undefined);
+    const unmapped = await resolveAllStreams([...DEFAULT_PROVIDERS], ctx, false);
+    assert.deepEqual(unmapped.streams, streams.slice(0, -3));
+  });
+
   it("resolves anime movie and episode servers without per-title setup", async () => {
     const providers = DEFAULT_PROVIDERS.map((p) => ({ ...p }));
     const movie = await resolveAllStreams(providers, {
-      tmdbId: 21519, imdbId: null, malId: 32281, mediaType: "movie", title: "Your Name.",
+      tmdbId: 21519, imdbId: null, malId: 32281, mediaType: "movie", title: "Your Name.", mapped: { id: 372058 },
     }, false);
     assert.deepEqual(movie.streams.slice(0, 4).map((s) => s.url), [
       "https://megaplay.buzz/stream/ani/21519/1/sub",
@@ -55,11 +86,13 @@ describe("automatic servers", () => {
       "https://vidnest.fun/anime/16498/5/dub");
     assert.ok(episode.streams.every((s) => s.kind === "embed"));
     assert.equal(movie.streams.length, DEFAULT_PROVIDERS.length);
+    assert.equal(movie.streams.find(s => s.providerId === "builtin-vidnest-tmdb")?.url,
+      "https://vidnest.fun/movie/372058");
     assert.equal(new Set(movie.streams.map((s) => s.url)).size, DEFAULT_PROVIDERS.length);
     const missingMal = await resolveAllStreams(providers, {
       tmdbId: 16498, imdbId: null, malId: null, mediaType: "tv", title: "Attack on Titan", episode: 1,
     }, false);
-    assert.equal(missingMal.streams.length, DEFAULT_PROVIDERS.filter((p) => !p.tvUrl?.includes("{malId}")).length);
+    assert.equal(missingMal.streams.length, DEFAULT_PROVIDERS.filter((p) => !p.tvUrl?.includes("{malId}") && !p.tvUrl?.includes("{mappedTmdbId}")).length);
     assert.ok([...movie.streams, ...episode.streams, ...missingMal.streams]
       .every((s) => isHttpUrl(s.url) && !/[{}]/.test(s.url)));
     providers.forEach((p) => { p.enabled = false; });

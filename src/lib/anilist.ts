@@ -1,4 +1,4 @@
-import type { CastMember, Episode, Genre, MediaDetail, MediaItem, MediaType, RelatedMedia } from "./types.ts";
+import type { CastMember, Episode, Genre, MediaDetail, MediaItem, MediaType, RelatedMedia, TmdbMapping } from "./types.ts";
 
 const ANILIST_URL = "https://graphql.anilist.co";
 
@@ -299,9 +299,16 @@ export function episodeCount(raw: Pick<RawDetail, "format" | "episodes" | "nextA
 const JIKAN_URL = "https://api.jikan.moe/v4/anime/";
 const jikanCache = new Map<number, Promise<number | null>>();
 const ANIZIP_URL = "https://api.ani.zip/mappings?anilist_id=";
-const anizipCache = new Map<number, Promise<Record<string, AniZipEpisode> | null>>();
+interface AniZipData {
+  mappings?: { anilist_id?: number; themoviedb_id?: string | number; type?: string };
+  episodes?: Record<string, AniZipEpisode>;
+}
+
+const anizipCache = new Map<number, Promise<AniZipData | null>>();
 
 export interface AniZipEpisode {
+  seasonNumber?: number;
+  episodeNumber?: number;
   title?: Record<string, string | undefined>;
   overview?: string;
   summary?: string;
@@ -330,12 +337,11 @@ function fetchJikanEpisodes(malId: number): Promise<number | null> {
 }
 
 /** Per-episode metadata (thumbnails, titles, overviews) from AniZip; null on failure so AniList data still renders. */
-function fetchAniZipEpisodes(anilistId: number): Promise<Record<string, AniZipEpisode> | null> {
+export function fetchAniZip(anilistId: number): Promise<AniZipData | null> {
   let pending = anizipCache.get(anilistId);
   if (!pending) {
     pending = fetch(`${ANIZIP_URL}${anilistId}`, { signal: AbortSignal.timeout(5000) })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
-      .then((body: { episodes?: Record<string, AniZipEpisode> } | null) => body?.episodes ?? null)
       .catch(() => {
         anizipCache.delete(anilistId);
         return null;
@@ -343,6 +349,23 @@ function fetchAniZipEpisodes(anilistId: number): Promise<Record<string, AniZipEp
     anizipCache.set(anilistId, pending);
   }
   return pending;
+}
+
+/** Split AniList entries can start midway through a TV season. Never guess missing coordinates. */
+export function tmdbMapping(
+  data: AniZipData | null, anilistId: number, type: MediaType, episode: number,
+): TmdbMapping | undefined {
+  const ids = data?.mappings;
+  const id = Number(ids?.themoviedb_id);
+  if (ids?.anilist_id !== anilistId || !Number.isSafeInteger(id) || id <= 0) return;
+  if (type === "movie") return ids.type === "MOVIE" ? { id } : undefined;
+  if (ids.type !== "TV") return;
+  const ep = data?.episodes?.[String(episode)];
+  const season = ep?.seasonNumber;
+  const number = ep?.episodeNumber;
+  if (!season || !Number.isSafeInteger(season) || season < 1) return;
+  if (!number || !Number.isSafeInteger(number) || number < 1) return;
+  return { id, season, episode: number };
 }
 
 /**
@@ -405,8 +428,9 @@ export function buildEpisodes(
   }
   return Array.from({ length: count }, (_, i) => {
     const n = i + 1;
-    const al = known.get(n);
     const az = anizip?.[String(n)];
+    // Some split seasons receive the original show's entire streaming list from AniList.
+    const al = known.size > count && az?.episodeNumber && az.episodeNumber !== n ? undefined : known.get(n);
     const azTitle = az?.title?.en?.trim() || az?.title?.["x-jat"]?.trim() || az?.title?.ja?.trim() || "";
     return {
       id: n,
@@ -443,9 +467,9 @@ export async function fetchSeasonEpisodes(id: number): Promise<Episode[]> {
   const raw = await fetchRawDetail(id);
   const [count, anizip] = await Promise.all([
     resolveEpisodeCount(raw),
-    raw.format === "MOVIE" ? Promise.resolve(null) : fetchAniZipEpisodes(id),
+    raw.format === "MOVIE" ? Promise.resolve(null) : fetchAniZip(id),
   ]);
-  return buildEpisodes(count, raw.streamingEpisodes, raw.duration, anizip);
+  return buildEpisodes(count, raw.streamingEpisodes, raw.duration, anizip?.episodes);
 }
 
 const SORTS: Record<SortKey, string> = { popular: "POPULARITY_DESC", views: "TRENDING_DESC", rating: "SCORE_DESC" };

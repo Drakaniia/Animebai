@@ -40,9 +40,15 @@ export function expandEmbedTemplate(
 ): string | null {
   if (template.includes("{imdbId}") && !ctx.imdbId) return null;
   if (template.includes("{malId}") && !ctx.malId) return null;
+  if (template.includes("{mappedTmdbId}") && !ctx.mapped?.id) return null;
+  if (template.includes("{mappedSeason}") && !ctx.mapped?.season) return null;
+  if (template.includes("{mappedEpisode}") && !ctx.mapped?.episode) return null;
   const season = String(ctx.season ?? 1);
   const episode = String(ctx.episode ?? 1);
   const replaced = template
+    .replaceAll("{mappedTmdbId}", String(ctx.mapped?.id ?? ""))
+    .replaceAll("{mappedSeason}", String(ctx.mapped?.season ?? ""))
+    .replaceAll("{mappedEpisode}", String(ctx.mapped?.episode ?? ""))
     .replaceAll("{tmdbId}", encodeURIComponent(String(ctx.tmdbId)))
     .replaceAll("{anilistId}", encodeURIComponent(String(ctx.tmdbId)))
     .replaceAll("{malId}", encodeURIComponent(String(ctx.malId ?? "")))
@@ -350,7 +356,7 @@ export async function rankStreamsByHealth(
 }
 
 export function isStreamFromProvider(stream: StreamSource, providerId: string): boolean {
-  return stream.providerId === providerId || stream.id.startsWith(`${providerId}-`);
+  return stream.providerId ? stream.providerId === providerId : stream.id.startsWith(`${providerId}-`);
 }
 
 export function prioritizeDefaultServer(

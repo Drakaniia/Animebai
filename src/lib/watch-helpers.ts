@@ -1,10 +1,13 @@
+import { fetchAniZip, tmdbMapping } from "#lib/anilist";
 import type { DownloadItem } from "#lib/downloads.svelte";
 import { prioritizeDefaultServer, resolveAllStreams } from "#lib/providers";
 import { sessionServerHealth } from "#lib/server-health";
 import type { Episode, MediaDetail, SourceProvider, StreamSource } from "#lib/types";
 
 /** Servers confirmed to play, best first. Everything else keeps its list order after these. */
-const AUTO_SERVER_ORDER = ["builtin-vidnest-pahe", "builtin-vidnest", "builtin-vidnest-dub"];
+const AUTO_SERVER_ORDER = [
+  "builtin-vidnest-pahe", "builtin-vidnest-tmdb", "builtin-kuroko", "builtin-vidnest", "builtin-vidnest-dub",
+];
 
 export function buildDownloadItem(
   detail: MediaDetail | null,
@@ -51,10 +54,18 @@ export async function loadOrderedStreams(opts: {
   party: boolean;
 }): Promise<{ streams: StreamSource[]; errors: Array<{ provider: string; message: string }> }> {
   const { detail: d, season, episode, providers, useProxy, defaultServerId, party } = opts;
+  const needsMapping = providers.some((p) => p.enabled &&
+    (d.mediaType === "tv" ? p.tvUrl || p.url : p.url).includes("{mappedTmdbId}"));
+  // Share the episode list request. Cap the wait for optional metadata.
+  const data = needsMapping ? await Promise.race([
+    fetchAniZip(d.id),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+  ]) : null;
   const res = await resolveAllStreams(
     providers,
     {
       tmdbId: d.id,
+      mapped: tmdbMapping(data, d.id, d.mediaType, episode),
       imdbId: d.imdbId,
       malId: d.malId,
       mediaType: d.mediaType,
