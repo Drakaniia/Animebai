@@ -75,6 +75,16 @@ describe("storage", () => {
     saveSettings({ ...loadSettings(store), subtitleLanguage: "off" }, store);
     assert.equal(loadSettings(store).subtitleLanguage, "off");
     assert.equal(loadSettings(store).showSubtitleControls, true);
+    assert.equal(loadSettings(store).skipIntroMode, "manual");
+    assert.equal(loadSettings(store).skipOutroMode, "manual");
+    assert.equal(loadSettings(store).autoNextEpisode, true);
+    saveSettings(
+      { ...loadSettings(store), skipIntroMode: "auto", skipOutroMode: "off", autoNextEpisode: false },
+      store,
+    );
+    assert.equal(loadSettings(store).skipIntroMode, "auto");
+    assert.equal(loadSettings(store).skipOutroMode, "off");
+    assert.equal(loadSettings(store).autoNextEpisode, false);
 
     const item = {
       id: 1,

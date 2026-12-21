@@ -23,7 +23,14 @@
   import type { StreamSource, SubtitleTrack } from "#lib/types";
   import { attachVideoSource, type HlsLevelInfo } from "#lib/video-attach";
   import { watchParty } from "#lib/watch-party.svelte";
+  import {
+    activeSkipSegment,
+    fetchSkipTimes,
+    type SkipQuery,
+    type SkipTimes,
+  } from "#lib/aniskip";
   import PartyOverlay from "./PartyOverlay.svelte";
+  import SkipOverlay from "./SkipOverlay.svelte";
   import SubtitleOverlay from "./SubtitleOverlay.svelte";
 
   let {
@@ -35,6 +42,7 @@
     downloadItem,
     offline = false,
     subtitleQuery = null,
+    skipQuery = null,
     onProgress,
     onNextEpisode,
   }: {
@@ -46,6 +54,7 @@
     downloadItem?: DownloadItem;
     offline?: boolean;
     subtitleQuery?: OnlineSubtitleQuery | null;
+    skipQuery?: SkipQuery | null;
     onProgress?: (position: number, duration: number) => void;
     onNextEpisode?: () => void;
   } = $props();
@@ -66,6 +75,15 @@
   const embedClock = new EmbedClock();
   let clockState = $state(embedClock.snapshot(0));
 
+  let skipTimes = $state<SkipTimes | null>(null);
+  let currentTime = $state(0);
+  let videoEnded = $state(false);
+  let autoNextCountdown = $state<number | null>(null);
+  let autoNextCancelled = $state(false);
+  let autoNextTimer: ReturnType<typeof setInterval> | null = null;
+  const autoSkipped = new Set<string>();
+
+  const AUTO_NEXT_SECONDS = 5;
   const LOAD_TIMEOUT_MS = 9000;
   const STALL_TIMEOUT_MS = 10000;
 
@@ -89,6 +107,33 @@
     if (picked?.online) return picked.url;
     return onlineSubtitles.find((t) => t.lang === appStore.settings.subtitleLanguage)?.url ?? null;
   });
+  const isEmbedSource = $derived(activeSource?.kind === "embed");
+  const skipIntroMode = $derived(appStore.settings.skipIntroMode ?? "manual");
+  const skipOutroMode = $derived(appStore.settings.skipOutroMode ?? "manual");
+  const autoNextEnabled = $derived(appStore.settings.autoNextEpisode !== false);
+  const activeSkip = $derived(
+    isEmbedSource
+      ? clockState.synced
+        ? activeSkipSegment(skipTimes, clockState.time)
+        : null
+      : activeSkipSegment(skipTimes, currentTime),
+  );
+  const visibleSkipKind = $derived.by(() => {
+    if (!activeSkip || videoEnded || autoNextCountdown !== null) return null;
+    if (activeSkip.kind === "op") {
+      return !isEmbedSource && skipIntroMode === "manual" ? "op" : null;
+    }
+    if (skipOutroMode !== "manual") return null;
+    if (isEmbedSource && (!hasNextEpisode || !onNextEpisode)) return null;
+    return "ed";
+  });
+  const showNextButton = $derived(
+    videoEnded &&
+      hasNextEpisode &&
+      Boolean(onNextEpisode) &&
+      autoNextCountdown === null &&
+      (!autoNextEnabled || autoNextCancelled),
+  );
   const hasOtherServer = $derived(allSources.length > 1);
   const showServerPicker = $derived(appStore.settings.showServerPicker && hasOtherServer);
   const hasToolbarControls = $derived(
@@ -115,6 +160,47 @@
       return;
     }
     errorMessage = reason;
+  }
+
+  function clearAutoNextTimer() {
+    if (autoNextTimer) {
+      clearInterval(autoNextTimer);
+      autoNextTimer = null;
+    }
+    autoNextCountdown = null;
+  }
+
+  function triggerNextEpisode() {
+    clearAutoNextTimer();
+    onNextEpisode?.();
+  }
+
+  function cancelAutoNext() {
+    autoNextCancelled = true;
+    clearAutoNextTimer();
+  }
+
+  function startAutoNextCountdown() {
+    if (!hasNextEpisode || !onNextEpisode || autoNextTimer || autoNextCancelled) return;
+    autoNextCountdown = AUTO_NEXT_SECONDS;
+    autoNextTimer = setInterval(() => {
+      if (autoNextCountdown === null || autoNextCountdown <= 1) {
+        triggerNextEpisode();
+        return;
+      }
+      autoNextCountdown -= 1;
+    }, 1000);
+  }
+
+  function handleSkipSegment() {
+    if (!activeSkip) return;
+    if (isEmbedSource) {
+      if (activeSkip.kind === "ed" && hasNextEpisode && onNextEpisode) triggerNextEpisode();
+      return;
+    }
+    if (!videoEl) return;
+    videoEl.currentTime = activeSkip.interval.end;
+    currentTime = activeSkip.interval.end;
   }
 
   function cleanupHls() {
@@ -266,9 +352,18 @@
       lastSavedTime = now;
       onProgress(parsed.position, parsed.duration);
     };
+    frame.addEventListener("load", loaded);
+    frame.addEventListener("error", fail);
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  });
+    return {
+      destroy() {
+        loaded();
+        frame.removeEventListener("load", loaded);
+        frame.removeEventListener("error", fail);
+        window.removeEventListener("message", onMessage);
+      },
+    };
+  }
 
   $effect(() => {
     const idx = activeSubIndex;
@@ -331,7 +426,44 @@
   });
 
   $effect(() => {
-    if (activeSource?.kind !== "embed" || !embedCues.length) return;
+    const query = offline ? null : skipQuery;
+    const useProxy = appStore.settings.useRustProxy;
+    autoSkipped.clear();
+    skipTimes = null;
+    currentTime = 0;
+    videoEnded = false;
+    autoNextCancelled = false;
+    clearAutoNextTimer();
+    if (!query) return;
+    let cancelled = false;
+    fetchSkipTimes(query, useProxy).then((times) => {
+      if (!cancelled) skipTimes = times;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    if (!activeSkip) return;
+    if (activeSkip.kind === "op" && skipIntroMode === "auto" && !isEmbedSource && videoEl && !autoSkipped.has("op")) {
+      autoSkipped.add("op");
+      videoEl.currentTime = activeSkip.interval.end;
+      currentTime = activeSkip.interval.end;
+    } else if (activeSkip.kind === "ed" && skipOutroMode === "auto" && !autoSkipped.has("ed")) {
+      if (!isEmbedSource && videoEl) {
+        autoSkipped.add("ed");
+        videoEl.currentTime = activeSkip.interval.end;
+        currentTime = activeSkip.interval.end;
+      } else if (isEmbedSource && hasNextEpisode && onNextEpisode && autoNextEnabled && !autoNextCancelled) {
+        autoSkipped.add("ed");
+        startAutoNextCountdown();
+      }
+    }
+  });
+
+  $effect(() => {
+    if (activeSource?.kind !== "embed" || (!embedCues.length && !skipTimes?.ed)) return;
     const tick = () => (clockState = embedClock.snapshot(performance.now()));
     tick();
     const timer = setInterval(tick, 200);
@@ -339,6 +471,7 @@
   });
 
   $effect(() => () => {
+    clearAutoNextTimer();
     cleanupHls();
     revokeTempBlobs();
   });
@@ -349,7 +482,9 @@
   }
 
   function handleTimeUpdate() {
-    if (!videoEl || !onProgress) return;
+    if (!videoEl) return;
+    currentTime = videoEl.currentTime;
+    if (!onProgress) return;
     const now = Date.now();
     if (now - lastSavedTime < 5000) return;
     if (!Number.isFinite(videoEl.duration) || videoEl.duration <= 0) return;
@@ -413,10 +548,17 @@
                 : undefined;
           }}
           ontimeupdate={handleTimeUpdate}
+          onplay={() => {
+            videoEnded = false;
+            clearAutoNextTimer();
+          }}
           onpause={handlePauseOrEnd}
           onended={() => {
             handlePauseOrEnd();
-            if (hasNextEpisode && onNextEpisode) onNextEpisode();
+            videoEnded = true;
+            if (hasNextEpisode && onNextEpisode && autoNextEnabled && !autoNextCancelled) {
+              startAutoNextCountdown();
+            }
           }}
           onerror={() => {
             handlePlaybackFailure(
@@ -450,6 +592,17 @@
     {/if}
     {#if activeSource?.kind === "embed" && embedCues.length}
       <SubtitleOverlay cues={embedCues} time={clockState.time} />
+    {/if}
+    {#if activeSource && !offline && (visibleSkipKind || autoNextCountdown !== null || showNextButton)}
+      <SkipOverlay
+        skipKind={visibleSkipKind}
+        isEmbed={isEmbedSource}
+        countdown={autoNextCountdown}
+        {showNextButton}
+        onSkip={handleSkipSegment}
+        onNextNow={hasNextEpisode && onNextEpisode ? triggerNextEpisode : undefined}
+        onCancelAutoNext={cancelAutoNext}
+      />
     {/if}
     {#if watchParty.role}
       <PartyOverlay />

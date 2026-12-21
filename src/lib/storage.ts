@@ -1,4 +1,4 @@
-import type { AppSettings, DownloadQualityPref, MediaItem, PlaybackQualityPref, ProviderType, SourceProvider, WatchProgress } from "./types.ts";
+import type { AppSettings, DownloadQualityPref, MediaItem, PlaybackQualityPref, ProviderType, SkipMode, SourceProvider, WatchProgress } from "./types.ts";
 import { DEFAULT_PROVIDERS, DEFAULT_SERVER_ID } from "./default-providers.ts";
 
 export interface StorageLike {
@@ -15,6 +15,7 @@ const KEYS = {
 const MAX_PROGRESS_ITEMS = 30;
 const DOWNLOAD_QUALITIES = new Set<DownloadQualityPref>(["ask", "best", "1080", "720", "480"]);
 const PLAYBACK_QUALITIES = new Set<PlaybackQualityPref>(["auto", "1080", "720", "480"]);
+const SKIP_MODES = new Set<SkipMode>(["manual", "auto", "off"]);
 
 function getDefaultStorage(): StorageLike | null {
   if (typeof globalThis !== "undefined" && "localStorage" in globalThis) {
@@ -115,6 +116,15 @@ export function loadSettings(
     showSubtitleControls: saved.showSubtitleControls !== false,
     tvMode: saved.tvMode === true,
     autoplayTrailers: saved.autoplayTrailers !== false,
+    skipIntroMode:
+      saved.skipIntroMode && SKIP_MODES.has(saved.skipIntroMode)
+        ? saved.skipIntroMode
+        : "manual",
+    skipOutroMode:
+      saved.skipOutroMode && SKIP_MODES.has(saved.skipOutroMode)
+        ? saved.skipOutroMode
+        : "manual",
+    autoNextEpisode: saved.autoNextEpisode !== false,
     providers: mergeProviders(defaults, savedProviders),
   };
 }

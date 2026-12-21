@@ -124,6 +124,9 @@ export type DownloadQualityPref = "ask" | "best" | "1080" | "720" | "480";
 /** Highest resolution adaptive streams start at; "auto" lets the player pick freely. */
 export type PlaybackQualityPref = "auto" | "1080" | "720" | "480";
 
+/** Behavior when playback enters an AniSkip intro or outro segment. */
+export type SkipMode = "manual" | "auto" | "off";
+
 export interface AppSettings {
   useRustProxy: boolean;
   adblockEnabled: boolean;
@@ -139,10 +142,23 @@ export interface AppSettings {
   tvMode?: boolean;
   /** Auto-play the muted YouTube trailer in the home hero. Defaults to on. */
   autoplayTrailers?: boolean;
+  /** Intro skip behavior (AniSkip). Defaults to "manual". */
+  skipIntroMode?: SkipMode;
+  /** Outro skip behavior (AniSkip). Defaults to "manual". */
+  skipOutroMode?: SkipMode;
+  /** Auto-advance to the next episode with a countdown. Defaults to on. */
+  autoNextEpisode?: boolean;
   providers: SourceProvider[];
 }
 
+export interface TmdbMapping {
+  id: number;
+  season?: number;
+  episode?: number;
+}
+
 export interface StreamResolveContext {
+  mapped?: TmdbMapping;
   /** AniList id (field name kept from the TMDB era; `{tmdbId}` and `{anilistId}` both expand to it). */
   tmdbId: number;
   imdbId: string | null;

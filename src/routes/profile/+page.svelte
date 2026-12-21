@@ -9,7 +9,7 @@
   import { DEFAULT_SERVER_ID } from "#lib/default-providers";
   import { appStore } from "#lib/state.svelte";
   import { isAndroidTv } from "#lib/tv";
-  import type { PlaybackQualityPref } from "#lib/types";
+  import type { PlaybackQualityPref, SkipMode } from "#lib/types";
   import { checkForUpdate, getAppVersion, type UpdateInfo } from "#lib/updater";
 
   const PLAYBACK_QUALITY_OPTIONS: Array<{ label: string; value: PlaybackQualityPref }> = [
@@ -22,6 +22,11 @@
     { label: "Off", value: "off" },
     ...SUBTITLE_LANGUAGES.map((l) => ({ label: l.name, value: l.code })),
   ];
+  const SKIP_MODE_OPTIONS: Array<{ label: string; value: SkipMode }> = [
+    { label: "Manual button", value: "manual" },
+    { label: "Auto-skip", value: "auto" },
+    { label: "Off", value: "off" },
+  ];
 
   let useRustProxy = $state(appStore.settings.useRustProxy);
   let adblockEnabled = $state(appStore.settings.adblockEnabled);
@@ -32,6 +37,9 @@
   let playbackQuality = $state<PlaybackQualityPref>(appStore.settings.defaultPlaybackQuality ?? "auto");
   let subtitleLanguage = $state(appStore.settings.subtitleLanguage ?? "eng");
   let showSubtitleControls = $state(appStore.settings.showSubtitleControls !== false);
+  let skipIntroMode = $state<SkipMode>(appStore.settings.skipIntroMode ?? "manual");
+  let skipOutroMode = $state<SkipMode>(appStore.settings.skipOutroMode ?? "manual");
+  let autoNextEpisode = $state(appStore.settings.autoNextEpisode !== false);
   let savedNotice = $state(false);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -108,6 +116,9 @@
       defaultPlaybackQuality: playbackQuality,
       subtitleLanguage,
       showSubtitleControls,
+      skipIntroMode,
+      skipOutroMode,
+      autoNextEpisode,
       tvMode,
       autoplayTrailers,
     });
@@ -208,6 +219,42 @@
             <p class="hint">Shows the CC toggle and subtitle dropdown under the player.</p>
           </div>
           <Toggle bare label="Subtitle Controls in Player" bind:checked={showSubtitleControls} onchange={savePreferences} />
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-copy">
+            <strong>Skip Intro</strong>
+            <p class="hint">Uses AniSkip timestamps when available on direct video streams.</p>
+          </div>
+          <Menu
+            label="Skip Intro"
+            align="end"
+            selected={skipIntroMode}
+            items={SKIP_MODE_OPTIONS}
+            onselect={(v) => { skipIntroMode = v as SkipMode; savePreferences(); }}
+          >{SKIP_MODE_OPTIONS.find((o) => o.value === skipIntroMode)?.label}</Menu>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-copy">
+            <strong>Skip Outro</strong>
+            <p class="hint">Skips the ending on direct streams or advances on supported embeds.</p>
+          </div>
+          <Menu
+            label="Skip Outro"
+            align="end"
+            selected={skipOutroMode}
+            items={SKIP_MODE_OPTIONS}
+            onselect={(v) => { skipOutroMode = v as SkipMode; savePreferences(); }}
+          >{SKIP_MODE_OPTIONS.find((o) => o.value === skipOutroMode)?.label}</Menu>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-copy">
+            <strong>Auto-Next Episode</strong>
+            <p class="hint">Advances to the next episode after a 5-second countdown with Cancel and Next Now buttons.</p>
+          </div>
+          <Toggle bare label="Auto-Next Episode" bind:checked={autoNextEpisode} onchange={savePreferences} />
         </div>
 
         <div class="setting-row">

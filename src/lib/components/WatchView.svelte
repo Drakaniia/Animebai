@@ -10,6 +10,7 @@
   import { appStore } from "#lib/state.svelte";
   import { fetchMediaDetail, fetchSeasonEpisodes, mediaImage } from "#lib/anilist";
   import { buildDownloadItem, loadOrderedStreams } from "#lib/watch-helpers";
+  import type { SkipQuery } from "#lib/aniskip";
   import type { OnlineSubtitleQuery } from "#lib/subtitles";
   import type { Episode, MediaDetail, MediaType, StreamSource } from "#lib/types";
 
@@ -64,6 +65,11 @@
   const subtitleQuery = $derived<OnlineSubtitleQuery | null>(
     detail?.imdbId
       ? { imdbId: detail.imdbId, mediaType: detail.mediaType, season: selectedSeason, episode: selectedEpisode }
+      : null,
+  );
+  const skipQuery = $derived<SkipQuery | null>(
+    detail?.mediaType === "tv" && detail.malId
+      ? { malId: detail.malId, episode: selectedEpisode }
       : null,
   );
   const hasNextEpisode = $derived(
@@ -303,6 +309,7 @@
             {hasNextEpisode}
             {downloadItem}
             {subtitleQuery}
+            {skipQuery}
             onProgress={recordProgress}
             onNextEpisode={playNextEpisode}
           />
