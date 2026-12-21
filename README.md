@@ -21,11 +21,17 @@ Cross-platform anime app built with **Tauri v2**, **Svelte 5**, **TypeScript**, 
 
 ### Automatic playback servers
 
-Eight anime embed servers are bundled: MegaPlay (sub, dub, MAL), VidLink (sub, dub),
-and VidNest (sub, dub, AnimePahe).
-Opening a title generates its server URLs from AniList/MyAnimeList IDs; changing
-episodes updates the URL automatically. Anime movies play as episode 1. Templates
-requiring a MAL ID are omitted when AniList has none. Use the server buttons or Try Next Server to switch.
+Animebai includes up to 17 server options. MegaPlay, VidLink, VidNest, Anihoshi,
+[Kuroko](https://kuroko.cc/developers) and [VidHawk](https://vidhawk.buzz/)
+accept anime IDs. Anime movies use episode 1 on these servers.
+
+Three more options use [AniZip](https://api.ani.zip/mappings?anilist_id=104578)
+to look up a TMDB ID and TV episode numbering for VidNest, VidZee and VidRock.
+For example, Attack on Titan Season 3 Part 2 episode 2 maps to season 3 episode 14.
+Animebai skips these options if the mapping is missing or takes longer than 1.5 seconds.
+Templates can use `{mappedTmdbId}`, `{mappedSeason}` and `{mappedEpisode}`.
+The original `{tmdbId}` placeholder remains an alias for the AniList ID.
+Templates requiring a MAL ID are omitted if AniList has none.
 Provider availability and playback are not guaranteed; mirrors can share outages.
 
 Disable unwanted servers in Settings and save. Saved providers take precedence
@@ -34,22 +40,14 @@ next reload; disable it to keep it off. Set `VITE_DEFAULT_PROVIDERS` to a JSON a
 to replace the bundled defaults, or `[]` to omit defaults (saved providers remain).
 Restart Vite or rebuild the app after changing this environment variable.
 
-Embedded players manage their own controls and subtitles. Animebai's native video
-progress tracking and failure detection do not apply inside third-party iframes.
-Fallback selection is manual: an iframe load event cannot confirm video playback.
+The player tries each available server once when a frame times out or reports a
+playback failure. In the native app, it also checks for persistent error messages
+inside the player. Some providers show a blank page or hide errors in nested frames.
+Use **Next server** or the server dropdown to switch manually at any time.
+Embedded players control their own subtitles and may not report progress.
 
-Template sources inspected on December 8, 2026:
-- [OnlyFlix](https://onlyflix.to/clayface/): VidFast, VidAPI, Nontongo.
-- [Yumeflix server configuration](https://yumeflix.site/assets/ServerPicker-2HfJdYdV.js):
-  thirteen additional endpoints; the duplicate VidFast endpoint is omitted.
-- [SFlix movie](https://sflix.win/movie/the-hunger-games-sunrise-on-the-reaping-56664/)
-  and [TV](https://sflix.win/series/mobland-50327/): UpCloud, Vidmoly,
-  VidSrc.sh, and Vidcore, resolved through their page's public AJAX URLs.
-- [Movies2Watch](https://movies2watch.watch/movie/the-hunger-games-sunrise-on-the-reaping-56664/):
-  shares those four providers; its VidFast domain is not counted as another provider.
-
-These observations verify URL construction, not streaming availability. Animebai
-uses the provider templates directly, without depending on site-specific AJAX tokens.
+See the embed documentation for [VidNest](https://vidnest.fun/),
+[VidZee](https://vidzee.wtf/) and [VidRock](https://vidrock.net/).
 
 ```bash
 pnpm install

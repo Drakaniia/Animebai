@@ -5,6 +5,7 @@ import { DEFAULT_PROVIDERS } from "./default-providers.ts";
 import {
   detectStreamKind,
   expandEmbedTemplate,
+  isEmbedFailure,
   isHttpUrl,
   parseEmbedProgress,
   parseStremioStreams,
@@ -297,6 +298,17 @@ describe("providers", () => {
       prioritizeDefaultServer(streams, "missing-server").map((s) => s.providerId),
       ["builtin-vidfast", "builtin-videasy", "builtin-vidlink"],
     );
+  });
+
+  it("accepts playback failures but ignores progress, nonfatal events and unrelated errors", () => {
+    assert.ok(isEmbedFailure({ type: "EMBED_PLAYBACK_FAILED" }));
+    assert.ok(isEmbedFailure({ type: "STREAM_UNAVAILABLE" }));
+    assert.ok(isEmbedFailure(JSON.stringify({ type: "PLAYER_EVENT", data: { event: "error" } })));
+    for (const payload of [
+      { type: "PLAYER_EVENT", data: { event: "error", fatal: false } },
+      { type: "PLAYER_EVENT", data: { event: "timeupdate" } },
+      { type: "error" }, { type: "EMBED_PLAYING" }, null, "{bad", "error",
+    ]) assert.equal(isEmbedFailure(payload), false);
   });
 
   it("parses valid embed postMessage progress payloads and rejects invalid ones", () => {
