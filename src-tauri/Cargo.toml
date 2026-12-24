@@ -1,6 +1,6 @@
 [package]
 name = "animebai"
-version = "0.9.0"
+version = "0.9.1"
 description = "Animebai cross-platform movie and TV app"
 authors = ["Animebai"]
 license = "GPL-3.0-or-later"
