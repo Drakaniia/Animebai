@@ -330,6 +330,7 @@
           {selectedSeason}
           {selectedEpisode}
           {episodes}
+          fallbackImage={mediaImage(detail.backdropPath || detail.posterPath)}
           loading={loadingEpisodes}
           error={episodesError}
           onSelect={selectEpisode}

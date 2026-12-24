@@ -8,6 +8,7 @@
     selectedSeason,
     selectedEpisode,
     episodes,
+    fallbackImage = null,
     loading,
     error,
     onSelect,
@@ -16,6 +17,7 @@
     selectedSeason: number;
     selectedEpisode: number;
     episodes: Episode[];
+    fallbackImage?: string | null;
     loading: boolean;
     error: string;
     onSelect: (season: number, episode: number) => void;
@@ -25,6 +27,7 @@
   let modalOpen = $state(false);
   let manualRange = $state<number | "all" | null>(null);
   let brokenStills = $state<Record<number, boolean>>({});
+  let brokenFallback = $state(false);
 
   const ranges = $derived(episodeRanges(episodes.length, CHUNK_SIZE));
   const defaultRangeIndex = $derived(
@@ -42,6 +45,11 @@
     episodes;
     manualRange = null;
     brokenStills = {};
+  });
+
+  $effect(() => {
+    fallbackImage;
+    brokenFallback = false;
   });
 
   function pickEpisode(epNumber: number) {
@@ -94,6 +102,15 @@
               loading="lazy"
               onerror={() => (brokenStills[ep.id] = true)}
             />
+          {:else if fallbackImage && !brokenFallback}
+            <img
+              src={fallbackImage}
+              alt=""
+              width="112"
+              height="63"
+              loading="lazy"
+              onerror={() => (brokenFallback = true)}
+            />
           {:else}
             <span>E{ep.episodeNumber}</span>
           {/if}
@@ -103,9 +120,7 @@
           {#if ep.runtime}
             <small>{ep.runtime}m</small>
           {/if}
-          {#if ep.overview}
-            <p>{ep.overview}</p>
-          {/if}
+          <p class:muted-desc={!ep.overview}>{ep.overview || "No episode description available."}</p>
         </div>
       </button>
     {/each}
@@ -288,6 +303,11 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+
+  .ep-info p.muted-desc {
+    opacity: 0.7;
+    font-style: italic;
   }
 
   @media (max-width: 680px) {
