@@ -26,6 +26,7 @@
   import {
     activeSkipSegment,
     fetchSkipTimes,
+    isOutroNearEnd,
     type SkipQuery,
     type SkipTimes,
   } from "#lib/aniskip";
@@ -59,6 +60,7 @@
     onNextEpisode?: () => void;
   } = $props();
 
+  let stageEl = $state<HTMLDivElement | null>(null);
   let videoEl = $state<HTMLVideoElement | null>(null);
   let videoDuration = $state<number | undefined>(undefined);
   let selectedId = $state("");
@@ -74,8 +76,14 @@
   let embedCues = $state<SubtitleCue[]>([]);
   const embedClock = new EmbedClock();
   let clockState = $state(embedClock.snapshot(0));
+  let embedDuration = $state<number | undefined>(undefined);
+  let embedEnded = $state(false);
+  let embedFullscreen = $state(false);
+  let sendToEmbed = $state.raw<((msg: Record<string, unknown>) => void) | null>(null);
 
   let skipTimes = $state<SkipTimes | null>(null);
+  let fetchedSkipKey = "";
+  let fetchedSkipLength = 0;
   let currentTime = $state(0);
   let videoEnded = $state(false);
   let autoNextCountdown = $state<number | null>(null);
@@ -107,7 +115,27 @@
     if (picked?.online) return picked.url;
     return onlineSubtitles.find((t) => t.lang === appStore.settings.subtitleLanguage)?.url ?? null;
   });
+  const activeSubtitleUrl = $derived.by(() => {
+    const picked = allSubtitles[activeSubIndex];
+    return picked && /^https?:/i.test(picked.url) ? picked.url : onlineSubtitle;
+  });
+  const downloadSubtitleTracks = $derived(allSubtitles.filter((t) => /^https?:/i.test(t.url)));
+  let offlineSubSourceUrl = "";
+
+  $effect(() => {
+    const url = activeSource?.url ?? "";
+    if (!offline || !url) return;
+    if (offlineSubSourceUrl === url) return;
+    offlineSubSourceUrl = url;
+    const tracks = activeSource?.subtitles ?? [];
+    if (tracks.length > 0 && activeSubIndex < 0) {
+      const defIdx = tracks.findIndex((t) => t.default);
+      activeSubIndex = defIdx >= 0 ? defIdx : 0;
+    }
+  });
   const isEmbedSource = $derived(activeSource?.kind === "embed");
+  const playbackDuration = $derived(isEmbedSource ? embedDuration : videoDuration);
+  const ended = $derived(isEmbedSource ? embedEnded : videoEnded);
   const skipIntroMode = $derived(appStore.settings.skipIntroMode ?? "manual");
   const skipOutroMode = $derived(appStore.settings.skipOutroMode ?? "manual");
   const autoNextEnabled = $derived(appStore.settings.autoNextEpisode !== false);
@@ -118,22 +146,42 @@
         : null
       : activeSkipSegment(skipTimes, currentTime),
   );
+  const skipAdvancesEpisode = $derived(
+    activeSkip?.kind === "ed" &&
+      isOutroNearEnd(activeSkip.interval, playbackDuration) &&
+      hasNextEpisode &&
+      Boolean(onNextEpisode),
+  );
   const visibleSkipKind = $derived.by(() => {
-    if (!activeSkip || videoEnded || autoNextCountdown !== null) return null;
-    if (activeSkip.kind === "op") {
-      return !isEmbedSource && skipIntroMode === "manual" ? "op" : null;
-    }
-    if (skipOutroMode !== "manual") return null;
-    if (isEmbedSource && (!hasNextEpisode || !onNextEpisode)) return null;
-    return "ed";
+    if (!activeSkip || ended || autoNextCountdown !== null) return null;
+    if (activeSkip.kind === "op") return skipIntroMode === "manual" ? "op" : null;
+    return skipOutroMode === "manual" ? "ed" : null;
   });
   const showNextButton = $derived(
-    videoEnded &&
+    ended &&
       hasNextEpisode &&
       Boolean(onNextEpisode) &&
       autoNextCountdown === null &&
       (!autoNextEnabled || autoNextCancelled),
   );
+  const embedOverlayState = $derived.by(() => {
+    if (!isEmbedSource || !activeSource || offline) return null;
+    if (autoNextCountdown !== null) {
+      return {
+        status: `Next episode in ${autoNextCountdown}s`,
+        label: "Next Now ›",
+        action: "next",
+        secondaryLabel: "Cancel",
+        secondaryAction: "cancel",
+      };
+    }
+    if (showNextButton) return { label: "Next Episode ›", action: "next" };
+    if (visibleSkipKind === "op") return { label: "Skip Intro ›", action: "skip" };
+    if (visibleSkipKind === "ed") {
+      return { label: skipAdvancesEpisode ? "Next Episode ›" : "Skip Outro ›", action: "skip" };
+    }
+    return null;
+  });
   const hasOtherServer = $derived(allSources.length > 1);
   const showServerPicker = $derived(appStore.settings.showServerPicker && hasOtherServer);
   const hasToolbarControls = $derived(
@@ -192,15 +240,43 @@
     }, 1000);
   }
 
-  function handleSkipSegment() {
-    if (!activeSkip) return;
+  function seekPlayback(targetTime: number) {
+    const safeMax =
+      playbackDuration && Number.isFinite(playbackDuration) && playbackDuration > 0
+        ? Math.max(0, playbackDuration - 0.1)
+        : Infinity;
+    const clamped = Math.max(0, Math.min(safeMax, targetTime));
     if (isEmbedSource) {
-      if (activeSkip.kind === "ed" && hasNextEpisode && onNextEpisode) triggerNextEpisode();
+      sendToEmbed?.({ type: "ANIMEBAI_SEEK", time: clamped });
+      embedEnded = false;
+      embedClock.reset();
+      embedClock.observe(clamped, performance.now());
+      clockState = embedClock.snapshot(performance.now());
       return;
     }
     if (!videoEl) return;
-    videoEl.currentTime = activeSkip.interval.end;
-    currentTime = activeSkip.interval.end;
+    videoEl.currentTime = clamped;
+    currentTime = clamped;
+  }
+
+  function handleSkipSegment() {
+    if (!activeSkip) return;
+    if (skipAdvancesEpisode) {
+      triggerNextEpisode();
+      return;
+    }
+    seekPlayback(activeSkip.interval.end);
+  }
+
+  function handleSkipShortcut() {
+    if (autoNextCountdown !== null || showNextButton) {
+      triggerNextEpisode();
+      return;
+    }
+    if (visibleSkipKind) {
+      if (skipAdvancesEpisode) triggerNextEpisode();
+      else handleSkipSegment();
+    }
   }
 
   function cleanupHls() {
@@ -329,7 +405,15 @@
   // Each keyed iframe owns its listeners and timer. Ignore late events after a switch.
   function watchEmbed(frame: HTMLIFrameElement, src: StreamSource) {
     embedClock.reset();
+    clockState = embedClock.snapshot(performance.now());
+    embedDuration = undefined;
+    embedEnded = false;
+    embedFullscreen = false;
     const origin = new URL(frame.src).origin;
+    const post = (msg: Record<string, unknown>) => {
+      frame.contentWindow?.postMessage(msg, origin);
+    };
+    sendToEmbed = post;
     const fail = () => {
       if (!offline && activeSource === src) handlePlaybackFailure(src.label + " is unavailable.");
     };
@@ -341,12 +425,42 @@
         fail();
         return;
       }
+      const data = event.data as { type?: unknown; active?: unknown; paused?: unknown; action?: unknown } | null;
+      if (data?.type === "EMBED_ENDED") {
+        loaded();
+        embedEnded = true;
+        if (hasNextEpisode && onNextEpisode && autoNextEnabled && !autoNextCancelled) {
+          startAutoNextCountdown();
+        }
+        return;
+      }
+      if (data?.type === "EMBED_FULLSCREEN") {
+        embedFullscreen = Boolean(data.active);
+        return;
+      }
+      if (data?.type === "EMBED_SKIP_KEY") {
+        handleSkipShortcut();
+        return;
+      }
+      if (data?.type === "ANIMEBAI_OVERLAY_ACTION") {
+        if (data.action === "skip") handleSkipSegment();
+        else if (data.action === "next") triggerNextEpisode();
+        else if (data.action === "cancel") cancelAutoNext();
+        return;
+      }
       const parsed = parseEmbedProgress(event.data);
-      if (!parsed && event.data?.type !== "EMBED_PLAYING") return;
+      if (!parsed && data?.type !== "EMBED_PLAYING") return;
       loaded();
       if (!offline) sessionServerHealth.markHealthy(src);
       if (!parsed) return;
-      embedClock.observe(parsed.position, performance.now());
+      embedDuration = parsed.duration;
+      if (embedEnded && parsed.position < parsed.duration - 2) {
+        embedEnded = false;
+        clearAutoNextTimer();
+      }
+      const nowPerf = performance.now();
+      embedClock.observe(parsed.position, nowPerf);
+      clockState = embedClock.snapshot(nowPerf);
       const now = Date.now();
       if (!onProgress || now - lastSavedTime < 5000) return;
       lastSavedTime = now;
@@ -358,6 +472,8 @@
     return {
       destroy() {
         loaded();
+        if (sendToEmbed === post) sendToEmbed = null;
+        embedFullscreen = false;
         frame.removeEventListener("load", loaded);
         frame.removeEventListener("error", fail);
         window.removeEventListener("message", onMessage);
@@ -428,16 +544,40 @@
   $effect(() => {
     const query = offline ? null : skipQuery;
     const useProxy = appStore.settings.useRustProxy;
-    autoSkipped.clear();
-    skipTimes = null;
-    currentTime = 0;
-    videoEnded = false;
-    autoNextCancelled = false;
-    clearAutoNextTimer();
+    const baseKey = query ? `${query.malId}:${query.episode}` : "";
+    if (baseKey !== fetchedSkipKey) {
+      fetchedSkipKey = baseKey;
+      fetchedSkipLength = 0;
+      autoSkipped.clear();
+      skipTimes = null;
+      currentTime = 0;
+      videoEnded = false;
+      embedEnded = false;
+      autoNextCancelled = false;
+      clearAutoNextTimer();
+    }
     if (!query) return;
     let cancelled = false;
-    fetchSkipTimes(query, useProxy).then((times) => {
-      if (!cancelled) skipTimes = times;
+    fetchSkipTimes({ ...query, episodeLength: 0 }, useProxy).then((times) => {
+      if (!cancelled && fetchedSkipLength === 0) skipTimes = times;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  // Re-fetch with actual video duration once known (AniSkip uses it to match the right cut).
+  $effect(() => {
+    const query = offline ? null : skipQuery;
+    const dur = playbackDuration;
+    const useProxy = appStore.settings.useRustProxy;
+    if (!query || !dur || !Number.isFinite(dur) || dur <= 0) return;
+    const rounded = Math.round(dur);
+    if (fetchedSkipLength > 0 && Math.abs(rounded - fetchedSkipLength) < 10) return;
+    fetchedSkipLength = rounded;
+    let cancelled = false;
+    fetchSkipTimes({ ...query, episodeLength: rounded }, useProxy).then((times) => {
+      if (!cancelled && (times.op || times.ed || !skipTimes)) skipTimes = times;
     });
     return () => {
       cancelled = true;
@@ -446,28 +586,70 @@
 
   $effect(() => {
     if (!activeSkip) return;
-    if (activeSkip.kind === "op" && skipIntroMode === "auto" && !isEmbedSource && videoEl && !autoSkipped.has("op")) {
+    const fromTime = isEmbedSource ? clockState.time : currentTime;
+    if (activeSkip.kind === "op" && skipIntroMode === "auto" && !autoSkipped.has("op")) {
       autoSkipped.add("op");
-      videoEl.currentTime = activeSkip.interval.end;
-      currentTime = activeSkip.interval.end;
+      seekPlayback(activeSkip.interval.end);
+      toasts.show("Skipped intro", "info", 5000, {
+        label: "Undo",
+        onClick: () => seekPlayback(fromTime),
+      });
     } else if (activeSkip.kind === "ed" && skipOutroMode === "auto" && !autoSkipped.has("ed")) {
-      if (!isEmbedSource && videoEl) {
-        autoSkipped.add("ed");
-        videoEl.currentTime = activeSkip.interval.end;
-        currentTime = activeSkip.interval.end;
-      } else if (isEmbedSource && hasNextEpisode && onNextEpisode && autoNextEnabled && !autoNextCancelled) {
-        autoSkipped.add("ed");
-        startAutoNextCountdown();
+      autoSkipped.add("ed");
+      if (skipAdvancesEpisode) {
+        if (autoNextEnabled && !autoNextCancelled) {
+          startAutoNextCountdown();
+          toasts.show("Outro reached — next episode soon", "info", 5000, {
+            label: "Undo",
+            onClick: () => {
+              cancelAutoNext();
+              seekPlayback(fromTime);
+            },
+          });
+        }
+      } else {
+        seekPlayback(activeSkip.interval.end);
+        toasts.show("Skipped outro", "info", 5000, {
+          label: "Undo",
+          onClick: () => seekPlayback(fromTime),
+        });
       }
     }
   });
 
   $effect(() => {
-    if (activeSource?.kind !== "embed" || (!embedCues.length && !skipTimes?.ed)) return;
+    if (activeSource?.kind !== "embed" || (!embedCues.length && !skipTimes?.op && !skipTimes?.ed)) return;
     const tick = () => (clockState = embedClock.snapshot(performance.now()));
     tick();
     const timer = setInterval(tick, 200);
     return () => clearInterval(timer);
+  });
+
+  $effect(() => {
+    if (!isEmbedSource || !sendToEmbed) return;
+    sendToEmbed({ type: "ANIMEBAI_OVERLAY", state: embedFullscreen ? embedOverlayState : null });
+  });
+
+  $effect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "s" && e.key !== "S") || e.ctrlKey || e.altKey || e.metaKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+      handleSkipShortcut();
+    };
+    const onFullscreen = () => {
+      // Promote native <video> fullscreen to .stage so SkipOverlay stays visible on top.
+      if (videoEl && stageEl && document.fullscreenElement === videoEl && typeof stageEl.requestFullscreen === "function") {
+        stageEl.requestFullscreen().catch(() => {});
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", onFullscreen);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", onFullscreen);
+    };
   });
 
   $effect(() => () => {
@@ -517,7 +699,7 @@
 </script>
 
 <div class="player-shell">
-  <div class="stage" use:landscapeFullscreen={{ active: Boolean(activeSource), tv: appStore.tvMode }}>
+  <div bind:this={stageEl} class="stage" use:landscapeFullscreen={{ active: Boolean(activeSource), tv: appStore.tvMode }}>
     {#if poster}
       <img class="stage-poster" src={poster} alt="" width="1280" height="720" aria-hidden="true" />
     {/if}
@@ -596,7 +778,7 @@
     {#if activeSource && !offline && (visibleSkipKind || autoNextCountdown !== null || showNextButton)}
       <SkipOverlay
         skipKind={visibleSkipKind}
-        isEmbed={isEmbedSource}
+        {skipAdvancesEpisode}
         countdown={autoNextCountdown}
         {showNextButton}
         onSkip={handleSkipSegment}
@@ -618,8 +800,9 @@
     <div class="notice warn">{subError}</div>
   {/if}
 
-  {#if !offline && hasToolbarControls}
+  {#if (!offline && hasToolbarControls) || (offline && allSubtitles.length > 0)}
     <PlayerToolbar
+      {offline}
       {allSources}
       {activeSource}
       {showServerPicker}
@@ -627,7 +810,7 @@
       {currentLevel}
       {allSubtitles}
       {activeSubIndex}
-      showSubtitles={appStore.settings.showSubtitleControls !== false}
+      showSubtitles={offline ? true : appStore.settings.showSubtitleControls !== false}
       {hasNextEpisode}
       onSelectSource={(id) => { triedIds.delete(id); selectedId = id; errorMessage = ""; }}
       onSelectQuality={setQuality}
@@ -638,7 +821,14 @@
   {/if}
 
   {#if downloadItem && isTauriRuntime() && !isAndroidTv()}
-    <DownloadButton item={downloadItem} source={activeSource} duration={videoDuration} {onlineSubtitle} />
+    <DownloadButton
+      item={downloadItem}
+      source={activeSource}
+      duration={videoDuration}
+      {onlineSubtitle}
+      subtitleTracks={downloadSubtitleTracks}
+      {activeSubtitleUrl}
+    />
   {/if}
 </div>
 

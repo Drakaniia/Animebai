@@ -3,6 +3,7 @@ import { proxyFetchText } from "./proxy.ts";
 export interface SkipQuery {
   malId: number;
   episode: number;
+  episodeLength?: number;
 }
 
 export interface SkipInterval {
@@ -60,24 +61,40 @@ export function activeSkipSegment(
   return null;
 }
 
+/** True when the outro runs to the end of the video (within marginSec), so skipping advances directly. */
+export function isOutroNearEnd(
+  interval: SkipInterval,
+  duration: number | undefined,
+  marginSec = 5,
+): boolean {
+  if (!duration || !Number.isFinite(duration) || duration <= 0) return false;
+  return interval.end >= duration - marginSec;
+}
+
 export async function fetchSkipTimes(
   query: SkipQuery,
   useRustProxy = true,
   fetcher: (url: string) => Promise<string> = (url) => proxyFetchText(url, undefined, useRustProxy),
 ): Promise<SkipTimes> {
   if (!query.malId || !query.episode) return EMPTY_SKIP;
-  const key = `${query.malId}:${query.episode}`;
+  const length =
+    query.episodeLength && Number.isFinite(query.episodeLength) && query.episodeLength > 0
+      ? Math.round(query.episodeLength)
+      : 0;
+  const key = `${query.malId}:${query.episode}:${length}`;
   const hit = cache.get(key);
   if (hit) return hit;
 
-  const url = `https://api.aniskip.com/v2/skip-times/${encodeURIComponent(String(query.malId))}/${encodeURIComponent(String(query.episode))}?types[]=op&types[]=ed&episodeLength=0`;
+  const url = `https://api.aniskip.com/v2/skip-times/${encodeURIComponent(String(query.malId))}/${encodeURIComponent(String(query.episode))}?types[]=op&types[]=ed&episodeLength=${length}`;
   try {
     const text = await fetcher(url);
     const parsed = parseAniSkipResponse(JSON.parse(text));
     cache.set(key, parsed);
     return parsed;
-  } catch {
-    // AniSkip returns 404 when no timestamps exist; cache miss-safe empty? No, only keep transient errors uncached.
+  } catch (err) {
+    // Cache confirmed 404 misses, but leave transient network/5xx errors uncached.
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/\b404\b/.test(msg)) cache.set(key, EMPTY_SKIP);
     return EMPTY_SKIP;
   }
 }

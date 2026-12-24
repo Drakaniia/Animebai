@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { activeSkipSegment, clearSkipCache, fetchSkipTimes, parseAniSkipResponse } from "./aniskip.ts";
+import {
+  activeSkipSegment,
+  clearSkipCache,
+  fetchSkipTimes,
+  isOutroNearEnd,
+  parseAniSkipResponse,
+} from "./aniskip.ts";
 
 describe("aniskip", () => {
   it("parses valid op and ed intervals and drops invalid ones", () => {
@@ -51,5 +57,46 @@ describe("aniskip", () => {
       throw new Error("HTTP 404");
     });
     assert.deepEqual(failed, { op: null, ed: null });
+  });
+
+  it("passes rounded episodeLength, caches by length, and caches 404 misses", async () => {
+    clearSkipCache();
+    const urls: string[] = [];
+    const fetcher = async (url: string) => {
+      urls.push(url);
+      if (url.includes("/888/")) throw new Error("HTTP 404");
+      return JSON.stringify({
+        found: true,
+        results: [{ skipType: "op", interval: { startTime: 5, endTime: 95 } }],
+      });
+    };
+
+    await fetchSkipTimes({ malId: 123, episode: 1, episodeLength: 0 }, false, fetcher);
+    await fetchSkipTimes({ malId: 123, episode: 1, episodeLength: 1420.4 }, false, fetcher);
+    await fetchSkipTimes({ malId: 123, episode: 1, episodeLength: 1420 }, false, fetcher);
+    assert.equal(urls.length, 2);
+    assert.match(urls[0], /episodeLength=0$/);
+    assert.match(urls[1], /episodeLength=1420$/);
+
+    await fetchSkipTimes({ malId: 888, episode: 1 }, false, fetcher);
+    await fetchSkipTimes({ malId: 888, episode: 1 }, false, fetcher);
+    assert.equal(urls.filter((u) => u.includes("/888/")).length, 1);
+
+    let transientCalls = 0;
+    const flaky = async () => {
+      transientCalls++;
+      throw new Error("network timeout");
+    };
+    await fetchSkipTimes({ malId: 777, episode: 1 }, false, flaky);
+    await fetchSkipTimes({ malId: 777, episode: 1 }, false, flaky);
+    assert.equal(transientCalls, 2);
+  });
+
+  it("detects when an outro runs to the end of the episode", () => {
+    assert.equal(isOutroNearEnd({ start: 1320, end: 1418 }, 1420), true);
+    assert.equal(isOutroNearEnd({ start: 1320, end: 1415 }, 1420), true);
+    assert.equal(isOutroNearEnd({ start: 1320, end: 1390 }, 1420), false);
+    assert.equal(isOutroNearEnd({ start: 1320, end: 1418 }, undefined), false);
+    assert.equal(isOutroNearEnd({ start: 1320, end: 1418 }, 0), false);
   });
 });

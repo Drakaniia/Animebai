@@ -46,3 +46,68 @@ it("leaves click-to-play, transient failures and buffered video alone", () => {
   p.check("");
   assert.deepEqual(p.messages, ["EMBED_PLAYBACK_FAILED"]);
 });
+
+it("bridges progress, ended, skip hotkey, and seek commands for embeds", () => {
+  const posted: Array<Record<string, unknown>> = [];
+  const docListeners = new Map<string, Array<(e: unknown) => void>>();
+  const winListeners = new Map<string, Array<(e: unknown) => void>>();
+  const parent = { postMessage: (data: Record<string, unknown>) => posted.push({ ...data }) };
+  const video = {
+    tagName: "VIDEO",
+    clientWidth: 640,
+    clientHeight: 360,
+    readyState: 2,
+    error: null,
+    currentTime: 10,
+    duration: 1420,
+    paused: false,
+  };
+  const win = {
+    top: parent,
+    parent,
+    addEventListener(name: string, fn: (e: unknown) => void) {
+      winListeners.set(name, [...(winListeners.get(name) ?? []), fn]);
+    },
+  };
+  runInNewContext(script, {
+    window: win,
+    location: { protocol: "https:" },
+    document: {
+      body: { innerText: "" },
+      fullscreenElement: null,
+      querySelectorAll: () => [video],
+      addEventListener(name: string, fn: (e: unknown) => void) {
+        docListeners.set(name, [...(docListeners.get(name) ?? []), fn]);
+      },
+    },
+    setInterval() {},
+    clearInterval() {},
+  });
+
+  const emitDoc = (name: string, event: Record<string, unknown>) => {
+    for (const fn of docListeners.get(name) ?? []) fn(event);
+  };
+  const emitWin = (name: string, event: Record<string, unknown>) => {
+    for (const fn of winListeners.get(name) ?? []) fn(event);
+  };
+
+  emitDoc("playing", { target: video });
+  assert.deepEqual(posted[0], { type: "EMBED_PLAYING" });
+  assert.deepEqual(posted[1], { type: "EMBED_PROGRESS", currentTime: 10, duration: 1420, paused: false });
+
+  emitWin("message", { source: {}, data: { type: "ANIMEBAI_SEEK", time: 90 } });
+  assert.equal(video.currentTime, 10);
+
+  emitWin("message", { source: parent, data: { type: "ANIMEBAI_SEEK", time: 9999 } });
+  assert.equal(video.currentTime, 1419.9);
+  assert.equal(posted.at(-1)?.type, "EMBED_PROGRESS");
+  assert.equal(posted.at(-1)?.currentTime, 1419.9);
+
+  emitDoc("keydown", { key: "s", target: { tagName: "INPUT" } });
+  assert.equal(posted.some((m) => m.type === "EMBED_SKIP_KEY"), false);
+  emitDoc("keydown", { key: "s", target: { tagName: "DIV" } });
+  assert.equal(posted.at(-1)?.type, "EMBED_SKIP_KEY");
+
+  emitDoc("ended", { target: video });
+  assert.equal(posted.at(-1)?.type, "EMBED_ENDED");
+});

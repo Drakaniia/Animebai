@@ -68,8 +68,8 @@
       : null,
   );
   const skipQuery = $derived<SkipQuery | null>(
-    detail?.mediaType === "tv" && detail.malId
-      ? { malId: detail.malId, episode: selectedEpisode }
+    detail?.malId
+      ? { malId: detail.malId, episode: detail.mediaType === "tv" ? selectedEpisode : 1 }
       : null,
   );
   const hasNextEpisode = $derived(

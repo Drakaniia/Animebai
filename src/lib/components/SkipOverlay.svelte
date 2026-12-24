@@ -3,7 +3,7 @@
 
   let {
     skipKind = null,
-    isEmbed = false,
+    skipAdvancesEpisode = false,
     countdown = null,
     showNextButton = false,
     onSkip,
@@ -11,7 +11,7 @@
     onCancelAutoNext,
   }: {
     skipKind?: ActiveSkipKind | null;
-    isEmbed?: boolean;
+    skipAdvancesEpisode?: boolean;
     countdown?: number | null;
     showNextButton?: boolean;
     onSkip?: () => void;
@@ -24,25 +24,25 @@
   <div class="skip-overlay" role="status" aria-live="polite">
     <span class="countdown-label">Next episode in {countdown}s</span>
     <button type="button" class="skip-btn" onclick={onCancelAutoNext}>Cancel</button>
-    <button type="button" class="skip-btn primary" onclick={onNextNow}>Next Now ›</button>
+    <button type="button" class="skip-btn primary" aria-keyshortcuts="s" title="Next episode (S)" onclick={onNextNow}>Next Now ›</button>
   </div>
 {:else if showNextButton}
   <div class="skip-overlay">
-    <button type="button" class="skip-btn primary" onclick={onNextNow}>Next Episode ›</button>
+    <button type="button" class="skip-btn primary" aria-keyshortcuts="s" title="Next episode (S)" onclick={onNextNow}>Next Episode ›</button>
   </div>
-{:else if skipKind === "op" && !isEmbed}
+{:else if skipKind === "op"}
   <div class="skip-overlay">
-    <button type="button" class="skip-btn primary" onclick={onSkip}>Skip Intro ›</button>
+    <button type="button" class="skip-btn primary" aria-keyshortcuts="s" title="Skip intro (S)" onclick={onSkip}>Skip Intro ›</button>
   </div>
 {:else if skipKind === "ed"}
   <div class="skip-overlay">
-    {#if isEmbed}
-      {#if onNextNow}
-        <button type="button" class="skip-btn primary" onclick={onNextNow}>Next Episode ›</button>
-      {/if}
-    {:else}
-      <button type="button" class="skip-btn primary" onclick={onSkip}>Skip Outro ›</button>
-    {/if}
+    <button
+      type="button"
+      class="skip-btn primary"
+      aria-keyshortcuts="s"
+      title={skipAdvancesEpisode ? "Next episode (S)" : "Skip outro (S)"}
+      onclick={skipAdvancesEpisode ? onNextNow : onSkip}
+    >{skipAdvancesEpisode ? "Next Episode ›" : "Skip Outro ›"}</button>
   </div>
 {/if}
 

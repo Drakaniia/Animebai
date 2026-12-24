@@ -6,7 +6,19 @@
   {#each toasts.list as toast (toast.id)}
     <div class="toast material" class:error={toast.tone === "error"} role={toast.tone === "error" ? "alert" : "status"}>
       <span>{toast.message}</span>
-      <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="Dismiss" onclick={() => toasts.dismiss(toast.id)}>✕</button>
+      <div class="toast-actions">
+        {#if toast.action}
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            onclick={() => {
+              toast.action?.onClick();
+              toasts.dismiss(toast.id);
+            }}
+          >{toast.action.label}</button>
+        {/if}
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="Dismiss" onclick={() => toasts.dismiss(toast.id)}>✕</button>
+      </div>
     </div>
   {/each}
 </div>
@@ -35,6 +47,7 @@
     transition: transform 400ms ease, opacity 400ms ease;
     @starting-style { opacity: 0; transform: translateY(100%); }
   }
+  .toast-actions { display: flex; align-items: center; gap: 0.35rem; flex-shrink: 0; }
   .toast.error { color: var(--danger); }
   @media (max-width: 720px) {
     .toaster { bottom: calc(var(--mobile-tab-height) + 1rem + env(safe-area-inset-bottom, 0px)); }
