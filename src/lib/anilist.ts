@@ -1,4 +1,5 @@
 import type { CastMember, Episode, Genre, MediaDetail, MediaItem, MediaType, RelatedMedia, TmdbMapping } from "./types.ts";
+import { nextSeasonInfo, toIsoDate, type UpcomingItem } from "./upcoming.ts";
 
 const ANILIST_URL = "https://graphql.anilist.co";
 
@@ -67,7 +68,7 @@ export interface SearchFilterOptions {
   genreId?: number;
   year?: string;
   month?: number;
-  companyId?: number;
+  companyIds?: number[];
   sort?: SortKey;
   period?: PeriodKey;
 }
@@ -76,6 +77,7 @@ export interface HomeCatalog {
   hero: MediaItem[];
   heroMovies: MediaItem[];
   heroTv: MediaItem[];
+  upcoming: UpcomingItem[];
   rows: Array<{ title: string; items: MediaItem[]; ranked?: boolean }>;
 }
 
@@ -123,6 +125,7 @@ interface RawMedia {
   averageScore: number | null;
   genres: string[] | null;
   trailer: Trailer;
+  studios?: { nodes: { id: number }[] };
 }
 
 type Trailer = { id: string; site: string } | null;
@@ -185,16 +188,22 @@ export async function fetchHomeCatalog(now = new Date()): Promise<HomeCatalog> {
       ${list("popular", "sort: POPULARITY_DESC")}
       ${list("top", "sort: SCORE_DESC", 10)}
       ${list("movies", "sort: SCORE_DESC, format: MOVIE", 10)}
+      ${list("upcoming", "sort: POPULARITY_DESC, status: NOT_YET_RELEASED", 14)}
     }`,
     currentSeason(now),
   );
   const withArt = (items: MediaItem[]) => items.filter((i) => i.backdropPath || i.posterPath).slice(0, 10);
   const heroTv = withArt(mapAll(data.trending?.media));
   const heroMovies = withArt(mapAll(data.trendingMovies?.media));
+  const upcoming: UpcomingItem[] = mapAll(data.upcoming?.media).map((item) => ({
+    ...item,
+    releaseKind: item.mediaType === "movie" ? "cinema" : "tv",
+  }));
   return {
     hero: heroTv.length > 0 ? heroTv : heroMovies,
     heroMovies,
     heroTv,
+    upcoming,
     rows: [
       { title: "Trending Now", items: mapAll(data.trending?.media) },
       { title: "Popular This Season", items: mapAll(data.season?.media) },
@@ -203,6 +212,70 @@ export async function fetchHomeCatalog(now = new Date()): Promise<HomeCatalog> {
       { title: "Top Rated Movies", items: mapAll(data.movies?.media), ranked: true },
     ],
   };
+}
+
+export async function fetchUpcomingCatalog(
+  now = new Date(),
+): Promise<{ items: UpcomingItem[]; airing: UpcomingItem[] }> {
+  const next = nextSeasonInfo(now);
+  const fromSec = Math.floor(now.getTime() / 1000);
+  const toSec = fromSec + 7 * 86_400;
+  const list = (alias: string, args: string, perPage = 24) =>
+    `${alias}: Page(perPage: ${perPage}) { media(type: ANIME, isAdult: false, ${args}) { ${CARD_FIELDS} } }`;
+
+  const data = await anilist<{
+    upcomingMovies?: { media: RawMedia[] };
+    upcomingTv?: { media: RawMedia[] };
+    nextSeason?: { media: RawMedia[] };
+    airing?: { airingSchedules: Array<{ episode: number; airingAt: number; media: RawMedia | null }> };
+  }>(
+    `query ($nextSeason: MediaSeason, $nextYear: Int, $fromSec: Int, $toSec: Int) {
+      ${list("upcomingMovies", "status: NOT_YET_RELEASED, format: MOVIE, sort: POPULARITY_DESC", 20)}
+      ${list("upcomingTv", "status: NOT_YET_RELEASED, format_not: MOVIE, sort: POPULARITY_DESC", 24)}
+      ${list("nextSeason", "season: $nextSeason, seasonYear: $nextYear, sort: POPULARITY_DESC", 24)}
+      airing: Page(perPage: 40) {
+        airingSchedules(airingAt_greater: $fromSec, airingAt_lesser: $toSec, sort: TIME) {
+          episode airingAt media { ${CARD_FIELDS} isAdult type }
+        }
+      }
+    }`,
+    { nextSeason: next.season, nextYear: next.year, fromSec, toSec },
+  );
+
+  const toUpcoming = (rawList: RawMedia[] | undefined): UpcomingItem[] =>
+    mapAll(rawList).map((item) => ({
+      ...item,
+      releaseKind: item.mediaType === "movie" ? "cinema" : "tv",
+    }));
+
+  const seen = new Set<string>();
+  const items: UpcomingItem[] = [];
+  for (const item of [
+    ...toUpcoming(data.upcomingMovies?.media),
+    ...toUpcoming(data.upcomingTv?.media),
+    ...toUpcoming(data.nextSeason?.media),
+  ]) {
+    const key = `${item.mediaType}:${item.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(item);
+  }
+
+  const airing: UpcomingItem[] = [];
+  for (const slot of data.airing?.airingSchedules ?? []) {
+    const m = slot.media as (RawMedia & { isAdult?: boolean; type?: string }) | null;
+    if (!m || m.isAdult || (m.type && m.type !== "ANIME")) continue;
+    const mapped = mapMedia(m);
+    airing.push({
+      ...mapped,
+      releaseDate: toIsoDate(new Date(slot.airingAt * 1000)),
+      releaseKind: mapped.mediaType === "movie" ? "cinema" : "tv",
+      airingAt: slot.airingAt,
+      nextEpisode: slot.episode,
+    });
+  }
+
+  return { items, airing };
 }
 
 interface RawRelationEdge {
@@ -299,12 +372,16 @@ export function episodeCount(raw: Pick<RawDetail, "format" | "episodes" | "nextA
 const JIKAN_URL = "https://api.jikan.moe/v4/anime/";
 const jikanCache = new Map<number, Promise<number | null>>();
 const ANIZIP_URL = "https://api.ani.zip/mappings?anilist_id=";
+const KITSU_URL = "https://kitsu.io/api/edge";
+// shortcut: caps Kitsu fallback at 200 episodes (10 pages × 20) to avoid stalling long-runners; upgrade to lazy per-range fetch if needed.
+const MAX_KITSU_PAGES = 10;
 interface AniZipData {
-  mappings?: { anilist_id?: number; themoviedb_id?: string | number; type?: string };
+  mappings?: { anilist_id?: number; themoviedb_id?: string | number; kitsu_id?: string | number; type?: string };
   episodes?: Record<string, AniZipEpisode>;
 }
 
 const anizipCache = new Map<number, Promise<AniZipData | null>>();
+const kitsuCache = new Map<number, Promise<Record<string, AniZipEpisode> | null>>();
 
 export interface AniZipEpisode {
   seasonNumber?: number;
@@ -463,13 +540,102 @@ export function episodeRanges(total: number, size = 50): EpisodeRange[] {
   return ranges;
 }
 
+interface KitsuEpisodeNode {
+  attributes?: {
+    number?: number | null;
+    canonicalTitle?: string | null;
+    titles?: Record<string, string | undefined>;
+    synopsis?: string | null;
+    description?: string | null;
+    thumbnail?: { original?: string | null; large?: string | null; medium?: string | null } | null;
+    length?: number | null;
+    airdate?: string | null;
+  };
+}
+
+/** Per-episode fallback metadata from Kitsu via AniList ID mapping; null on failure so AniList/AniZip still render. */
+export function fetchKitsuEpisodes(
+  anilistId: number,
+  knownKitsuId?: string | number,
+  maxEpisodes = 200,
+): Promise<Record<string, AniZipEpisode> | null> {
+  let pending = kitsuCache.get(anilistId);
+  if (!pending) {
+    pending = (async () => {
+      let kitsuId = knownKitsuId != null && Number(knownKitsuId) > 0 ? String(knownKitsuId) : "";
+      if (!kitsuId) {
+        const res = await fetch(
+          `${KITSU_URL}/mappings?filter[externalSite]=anilist/anime&filter[externalId]=${anilistId}&include=item`,
+          { signal: AbortSignal.timeout(5000) },
+        );
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as { data?: Array<{ relationships?: { item?: { data?: { id?: string } } } }> };
+        kitsuId = body.data?.[0]?.relationships?.item?.data?.id ?? "";
+      }
+      if (!kitsuId) return null;
+
+      const map: Record<string, AniZipEpisode> = {};
+      const pageLimit = Math.min(MAX_KITSU_PAGES, Math.max(1, Math.ceil(maxEpisodes / 20)));
+      let url: string | null = `${KITSU_URL}/anime/${kitsuId}/episodes?page[limit]=20&sort=number`;
+      for (let page = 0; url && page < pageLimit; page++) {
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as { data?: KitsuEpisodeNode[]; links?: { next?: string | null } };
+        for (const node of body.data ?? []) {
+          const a = node.attributes;
+          if (!a?.number) continue;
+          map[String(a.number)] = {
+            title: { en: a.canonicalTitle || a.titles?.en || a.titles?.en_jp || a.titles?.ja_jp },
+            overview: (a.synopsis || a.description || "").trim() || undefined,
+            image: a.thumbnail?.original || a.thumbnail?.large || a.thumbnail?.medium || undefined,
+            runtime: a.length ?? undefined,
+            airdate: a.airdate ?? undefined,
+          };
+        }
+        url = body.links?.next ?? null;
+      }
+      return Object.keys(map).length > 0 ? map : null;
+    })().catch(() => {
+      kitsuCache.delete(anilistId);
+      return null;
+    });
+    kitsuCache.set(anilistId, pending);
+  }
+  return pending;
+}
+
+/** Fills missing episode fields (title, overview, still, runtime, airDate) from a fallback map without overwriting existing data. */
+export function mergeEpisodeFallback(
+  episodes: Episode[],
+  fallback: Record<string, AniZipEpisode> | null | undefined,
+): Episode[] {
+  if (!fallback) return episodes;
+  return episodes.map((ep) => {
+    const fb = fallback[String(ep.episodeNumber)];
+    if (!fb) return ep;
+    const fbTitle = fb.title?.en?.trim() || fb.title?.["x-jat"]?.trim() || fb.title?.ja?.trim() || "";
+    const hasCustomName = ep.name !== `Episode ${ep.episodeNumber}`;
+    return {
+      ...ep,
+      name: hasCustomName ? ep.name : fbTitle || ep.name,
+      overview: ep.overview || (fb.overview || fb.summary || "").trim(),
+      stillPath: ep.stillPath || fb.image || null,
+      runtime: ep.runtime ?? fb.runtime ?? fb.length ?? null,
+      airDate: ep.airDate || fb.airDate || fb.airdate || null,
+    };
+  });
+}
+
 export async function fetchSeasonEpisodes(id: number): Promise<Episode[]> {
   const raw = await fetchRawDetail(id);
   const [count, anizip] = await Promise.all([
     resolveEpisodeCount(raw),
     raw.format === "MOVIE" ? Promise.resolve(null) : fetchAniZip(id),
   ]);
-  return buildEpisodes(count, raw.streamingEpisodes, raw.duration, anizip?.episodes);
+  const episodes = buildEpisodes(count, raw.streamingEpisodes, raw.duration, anizip?.episodes);
+  if (raw.format === "MOVIE" || episodes.every((ep) => ep.stillPath && ep.overview)) return episodes;
+  const kitsu = await fetchKitsuEpisodes(id, anizip?.mappings?.kitsu_id, count);
+  return mergeEpisodeFallback(episodes, kitsu);
 }
 
 const SORTS: Record<SortKey, string> = { popular: "POPULARITY_DESC", views: "TRENDING_DESC", rating: "SCORE_DESC" };
@@ -490,25 +656,118 @@ export function dateRange(opts: SearchFilterOptions, now = new Date()): { from?:
   return { from: since.getUTCFullYear() * 10000 + (since.getUTCMonth() + 1) * 100 + since.getUTCDate() };
 }
 
+export function readCompanyIds(params: Pick<URLSearchParams, "getAll">): number[] {
+  const ids = params.getAll("company").map(Number).filter((id) => Number.isInteger(id) && id > 0 && id <= 2147483647);
+  return [...new Set(ids)];
+}
+
+export interface Studio {
+  id: number;
+  name: string;
+  logo?: string | null;
+}
+
+export const FEATURED_STUDIOS: Studio[] = EXPLORE_CHANNELS.map(({ companyId, name, logoPath }) => ({
+  id: companyId, name, logo: logoPath,
+}));
+
+export async function searchStudios(query: string, page = 1) {
+  const data = await anilist<{
+    Page: { pageInfo: { hasNextPage: boolean }; studios: (Studio & { isAnimationStudio: boolean })[] };
+  }>(
+    `query ($search: String!, $page: Int!) {
+      Page(page: $page, perPage: 25) { pageInfo { hasNextPage }
+        studios(search: $search) { id name isAnimationStudio }
+      }
+    }`,
+    { search: query, page },
+  );
+  return {
+    studios: data.Page.studios.filter((s) => s.isAnimationStudio),
+    hasMore: data.Page.pageInfo.hasNextPage,
+  };
+}
+
+export async function getStudios(ids: number[]) {
+  const data = await anilist<{ Page: { studios: Studio[] } }>(
+    `query ($ids: [Int]) { Page(perPage: 25) { studios(id_in: $ids) { id name } } }`,
+    { ids },
+  );
+  return data.Page.studios;
+}
+
+type StudioMedia = RawMedia & {
+  type: string;
+  isAdult: boolean;
+  popularity: number;
+  trending: number;
+};
+
+// Each studio has its own sorted connection. Keep the combined list ordered after loading more.
+export type SearchItem = MediaItem & { studioRank?: number };
+
+export function mergeSearchItems(items: SearchItem[]): SearchItem[] {
+  const unique = [...new Map(items.map((item) => [item.id, item])).values()];
+  if (unique[0]?.studioRank !== undefined) {
+    unique.sort((a, b) => (b.studioRank ?? 0) - (a.studioRank ?? 0));
+  }
+  return unique;
+}
+
+async function discoverStudios(ids: number[], opts: SearchFilterOptions, page: number, sort: string) {
+  type CreditList = { media: { pageInfo: { hasNextPage: boolean }; nodes: StudioMedia[] } };
+  const { from, to } = dateRange(opts);
+  const filtered = opts.mediaType !== "all" || opts.genreId || from || to;
+  const items: SearchItem[] = [];
+  let hasMore = false;
+  // AniList caps Page.studios at 25. Batch selections and keep each response small.
+  for (let index = 0; index < ids.length; index += 25) {
+    const group = ids.slice(index, index + 25);
+    const data = await anilist<{ Page: { studios: CreditList[] } }>(
+      `query ($ids: [Int], $page: Int, $size: Int, $sort: [MediaSort]) {
+        Page(perPage: 25) { studios(id_in: $ids) {
+          media(isMain: true, sort: $sort, page: $page, perPage: $size) {
+            pageInfo { hasNextPage }
+            nodes { ${CARD_FIELDS} type isAdult popularity trending }
+          }
+        } }
+      }`,
+      {
+        ids: group,
+        page,
+        size: Math.min(PER_PAGE, Math.ceil((filtered ? 96 : PER_PAGE) / group.length)),
+        sort: [sort, "ID"],
+      },
+    );
+    for (const { media } of data.Page.studios) {
+      hasMore ||= media.pageInfo.hasNextPage;
+      for (const raw of media.nodes) {
+        if (raw.type !== "ANIME" || raw.isAdult) continue;
+        if (opts.mediaType === "movie" && raw.format !== "MOVIE") continue;
+        if (opts.mediaType === "tv" && !TV_FORMATS.includes(raw.format ?? "")) continue;
+        const item = mapMedia(raw);
+        if (opts.genreId && !item.genreIds.includes(opts.genreId)) continue;
+        const date = raw.startDate;
+        const start = (date?.year ?? 0) * 10000 + (date?.month ?? 0) * 100 + (date?.day ?? 0);
+        if ((from && start <= from) || (to && start >= to)) continue;
+        const rank = opts.sort === "views" ? raw.trending : opts.sort === "rating" ? raw.averageScore : raw.popularity;
+        items.push({ ...item, studioRank: rank ?? 0 });
+      }
+    }
+  }
+  return { items: mergeSearchItems(items), hasMore };
+}
+
 export async function searchOrDiscover(
   opts: SearchFilterOptions,
   page = 1,
-): Promise<{ items: MediaItem[]; hasMore: boolean }> {
-  type PageResult = { pageInfo: { hasNextPage: boolean }; media?: RawMedia[]; nodes?: RawMedia[] };
+): Promise<{ items: SearchItem[]; hasMore: boolean }> {
+  type PageResult = { pageInfo: { hasNextPage: boolean }; media: RawMedia[] };
   const sort = SORTS[opts.sort ?? "popular"];
 
-  if (opts.companyId) {
-    // shortcut: AniList's Studio.media can't take genre/date/search filters; only sort applies on studio pages.
-    const data = await anilist<{ Studio: { media: PageResult } | null }>(
-      `query ($id: Int, $page: Int, $sort: [MediaSort]) { Studio(id: $id) {
-        media(isMain: true, sort: $sort, page: $page, perPage: ${PER_PAGE}) { pageInfo { hasNextPage } nodes { ${CARD_FIELDS} } }
-      } }`,
-      { id: opts.companyId, page, sort: [sort] },
-    );
-    const media = data.Studio?.media;
-    let items = mapAll(media?.nodes);
-    if (opts.mediaType !== "all") items = items.filter((i) => i.mediaType === opts.mediaType);
-    return { items, hasMore: Boolean(media?.pageInfo.hasNextPage) };
+  const studioIds = opts.companyIds ?? [];
+  if (studioIds.length && !opts.query.trim()) {
+    return discoverStudios(studioIds, opts, page, sort);
   }
 
   const q = opts.query.trim();
@@ -517,7 +776,7 @@ export async function searchOrDiscover(
     `query ($page: Int, $search: String, $genre: String, $format: [MediaFormat], $sort: [MediaSort], $from: FuzzyDateInt, $to: FuzzyDateInt) {
       Page(page: $page, perPage: ${PER_PAGE}) { pageInfo { hasNextPage }
         media(type: ANIME, isAdult: false, search: $search, genre: $genre, format_in: $format, sort: $sort,
-          startDate_greater: $from, startDate_lesser: $to) { ${CARD_FIELDS} }
+          startDate_greater: $from, startDate_lesser: $to) { ${CARD_FIELDS} ${studioIds.length ? "studios(isMain: true) { nodes { id } }" : ""} }
       }
     }`,
     {
@@ -530,5 +789,8 @@ export async function searchOrDiscover(
       to,
     },
   );
-  return { items: mapAll(data.Page.media), hasMore: data.Page.pageInfo.hasNextPage };
+  const media = studioIds.length
+    ? data.Page.media.filter((item) => item.studios?.nodes.some((s) => studioIds.includes(s.id)))
+    : data.Page.media;
+  return { items: mapAll(media), hasMore: data.Page.pageInfo.hasNextPage };
 }

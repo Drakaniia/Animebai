@@ -10,6 +10,7 @@
   import { appStore } from "#lib/state.svelte";
   import { isAndroidTv } from "#lib/tv";
   import type { PlaybackQualityPref, SkipMode } from "#lib/types";
+  import { REGION_OPTIONS, regionLabel } from "#lib/upcoming";
   import { checkForUpdate, getAppVersion, type UpdateInfo } from "#lib/updater";
 
   const PLAYBACK_QUALITY_OPTIONS: Array<{ label: string; value: PlaybackQualityPref }> = [
@@ -40,6 +41,7 @@
   let skipIntroMode = $state<SkipMode>(appStore.settings.skipIntroMode ?? "manual");
   let skipOutroMode = $state<SkipMode>(appStore.settings.skipOutroMode ?? "manual");
   let autoNextEpisode = $state(appStore.settings.autoNextEpisode !== false);
+  let region = $state(appStore.region);
   let savedNotice = $state(false);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -121,6 +123,7 @@
       autoNextEpisode,
       tvMode,
       autoplayTrailers,
+      region,
     });
     savedNotice = true;
     clearTimeout(savedTimer);
@@ -151,6 +154,12 @@
           <a href="/watchlist" class="summary-link">
             <span>Continue Watching</span>
             <span class="summary-count">{appStore.progress.length} in progress</span>
+          </a>
+        </li>
+        <li>
+          <a href="/upcoming" class="summary-link">
+            <span>Reminders</span>
+            <span class="summary-count">{appStore.reminders.length} upcoming</span>
           </a>
         </li>
       </ul>
@@ -211,6 +220,20 @@
             items={SUBTITLE_LANGUAGE_OPTIONS}
             onselect={(v) => { subtitleLanguage = v; savePreferences(); }}
           >{SUBTITLE_LANGUAGE_OPTIONS.find((o) => o.value === subtitleLanguage)?.label}</Menu>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-copy">
+            <strong>Cinema Region</strong>
+            <p class="hint">Region preference for upcoming releases (anime airing dates follow Japan broadcast).</p>
+          </div>
+          <Menu
+            label="Cinema Region"
+            align="end"
+            selected={region}
+            items={REGION_OPTIONS.map((r) => ({ label: r.name, value: r.code, hint: r.code }))}
+            onselect={(v) => { region = v; savePreferences(); }}
+          >{regionLabel(region)} ({region})</Menu>
         </div>
 
         <div class="setting-row">

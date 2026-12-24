@@ -3,9 +3,10 @@
   import HeroBanner from "#lib/components/HeroBanner.svelte";
   import MediaCard from "#lib/components/MediaCard.svelte";
   import MediaRow from "#lib/components/MediaRow.svelte";
+  import UpcomingRow from "#lib/components/UpcomingRow.svelte";
   import { appStore } from "#lib/state.svelte";
   import { formatProgressSubtitle } from "#lib/storage";
-  import { EXPLORE_CHANNELS, fetchHomeCatalog, type HomeCatalog } from "#lib/anilist";
+  import { fetchHomeCatalog, type HomeCatalog } from "#lib/anilist";
 
   let catalog = $state<HomeCatalog | null>(null);
   let loading = $state(true);
@@ -93,7 +94,9 @@
       </div>
     {/if}
 
-    <ChannelRow channels={EXPLORE_CHANNELS} />
+    <ChannelRow home />
+
+    <UpcomingRow title="Coming Soon" items={catalog.upcoming} />
 
     {#each catalog.rows as row (row.title)}
       <MediaRow title={row.title} items={row.items} ranked={Boolean(row.ranked)} />

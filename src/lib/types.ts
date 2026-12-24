@@ -127,6 +127,21 @@ export type PlaybackQualityPref = "auto" | "1080" | "720" | "480";
 /** Behavior when playback enters an AniSkip intro or outro segment. */
 export type SkipMode = "manual" | "auto" | "off";
 
+export type UpcomingReleaseKind = "cinema" | "digital" | "tv";
+
+export interface UpcomingReminder {
+  id: number;
+  mediaType: MediaType;
+  title: string;
+  posterPath: string | null;
+  backdropPath: string | null;
+  releaseDate: string;
+  releaseKind: UpcomingReleaseKind;
+  airingAt?: number;
+  nextEpisode?: number;
+  addedAt: number;
+}
+
 export interface AppSettings {
   useRustProxy: boolean;
   adblockEnabled: boolean;
@@ -148,6 +163,8 @@ export interface AppSettings {
   skipOutroMode?: SkipMode;
   /** Auto-advance to the next episode with a countdown. Defaults to on. */
   autoNextEpisode?: boolean;
+  /** ISO 3166-1 alpha-2 region code for upcoming release preferences. Defaults to "PH". */
+  region?: string;
   providers: SourceProvider[];
 }
 

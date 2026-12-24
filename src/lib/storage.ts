@@ -1,5 +1,6 @@
-import type { AppSettings, DownloadQualityPref, MediaItem, PlaybackQualityPref, ProviderType, SkipMode, SourceProvider, WatchProgress } from "./types.ts";
+import type { AppSettings, DownloadQualityPref, MediaItem, PlaybackQualityPref, ProviderType, SkipMode, SourceProvider, UpcomingReminder, WatchProgress } from "./types.ts";
 import { DEFAULT_PROVIDERS, DEFAULT_SERVER_ID } from "./default-providers.ts";
+import { normalizeRegion } from "./upcoming.ts";
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -10,6 +11,7 @@ const KEYS = {
   settings: "animebai.settings.v1",
   watchlist: "animebai.watchlist.v1",
   progress: "animebai.progress.v1",
+  reminders: "animebai.reminders.v1",
 } as const;
 
 const MAX_PROGRESS_ITEMS = 30;
@@ -125,6 +127,7 @@ export function loadSettings(
         ? saved.skipOutroMode
         : "manual",
     autoNextEpisode: saved.autoNextEpisode !== false,
+    region: normalizeRegion(saved.region),
     providers: mergeProviders(defaults, savedProviders),
   };
 }
@@ -190,6 +193,34 @@ export function removeWatchProgress(
     (x) => !(x.id === id && x.mediaType === mediaType),
   );
   writeJson(storage, KEYS.progress, next);
+  return next;
+}
+
+export function loadReminders(storage: StorageLike | null = getDefaultStorage()): UpcomingReminder[] {
+  const list = readJson<UpcomingReminder[]>(storage, KEYS.reminders, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function toggleReminderItem(
+  reminder: UpcomingReminder,
+  storage: StorageLike | null = getDefaultStorage(),
+): UpcomingReminder[] {
+  const current = loadReminders(storage);
+  const exists = current.some((x) => x.id === reminder.id && x.mediaType === reminder.mediaType);
+  const next = exists
+    ? current.filter((x) => !(x.id === reminder.id && x.mediaType === reminder.mediaType))
+    : [reminder, ...current];
+  writeJson(storage, KEYS.reminders, next);
+  return next;
+}
+
+export function removeReminderItem(
+  id: number,
+  mediaType: "movie" | "tv",
+  storage: StorageLike | null = getDefaultStorage(),
+): UpcomingReminder[] {
+  const next = loadReminders(storage).filter((x) => !(x.id === id && x.mediaType === mediaType));
+  writeJson(storage, KEYS.reminders, next);
   return next;
 }
 
