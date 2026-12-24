@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChannelRow from "#lib/components/ChannelRow.svelte";
   import Menu from "#lib/components/ui/Menu.svelte";
   import Segmented from "#lib/components/ui/Segmented.svelte";
   import { COMMON_GENRES, type PeriodKey, type SortKey } from "#lib/anilist";
@@ -39,9 +40,7 @@
     month = $bindable(),
     sort = $bindable(),
     period = $bindable(),
-    hasChannel,
-    channelName,
-    onClearChannel,
+    companyIds = $bindable(),
   }: {
     query: string;
     mediaType: "all" | MediaType;
@@ -50,9 +49,7 @@
     month: number | undefined;
     sort: SortKey;
     period: PeriodKey;
-    hasChannel: boolean;
-    channelName: string;
-    onClearChannel: () => void;
+    companyIds: number[];
   } = $props();
 </script>
 
@@ -135,13 +132,8 @@
       }}
       aria-label="Release year"
     />
-
-    {#if hasChannel}
-      <button type="button" class="channel-chip" onclick={onClearChannel}>
-        {channelName || "Studio"} ×
-      </button>
-    {/if}
   </div>
+  <ChannelRow bind:companyIds />
 </header>
 
 <style>
@@ -185,17 +177,6 @@
     align-items: center;
   }
 
-  .channel-chip {
-    border: 1px solid rgba(0, 207, 255, 0.45);
-    background: rgba(91, 124, 255, 0.16);
-    color: var(--text);
-    border-radius: 999px;
-    padding: 4px 12px;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
   .year-input {
     width: 92px;
     height: 36px;
@@ -209,7 +190,6 @@
 
   @media (max-width: 600px) {
     .search-input { font-size: 1rem; min-height: 44px; }
-    .channel-chip { min-height: 44px; }
     .year-input { width: 84px; height: 44px; font-size: 1rem; }
   }
 </style>

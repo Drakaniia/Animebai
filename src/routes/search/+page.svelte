@@ -4,13 +4,15 @@
   import MediaCard from "#lib/components/MediaCard.svelte";
   import SearchFilters from "#lib/components/SearchFilters.svelte";
   import {
-    dedupeMedia,
+    mergeSearchItems,
+    readCompanyIds,
+    type SearchItem,
     searchOrDiscover,
     type PeriodKey,
     type SearchFilterOptions,
     type SortKey,
   } from "#lib/anilist";
-  import type { MediaItem, MediaType } from "#lib/types";
+  import type { MediaType } from "#lib/types";
 
   function parseIntParam(raw: string | null): number | undefined {
     if (!raw) return undefined;
@@ -45,12 +47,11 @@
   let genreId = $state<number | undefined>(parseIntParam(page.url.searchParams.get("genre")));
   let year = $state(page.url.searchParams.get("year") ?? "");
   let month = $state<number | undefined>(parseMonthParam(page.url.searchParams.get("month")));
-  let companyId = $state<number | undefined>(parseIntParam(page.url.searchParams.get("company")));
-  let channelName = $state(page.url.searchParams.get("channel") ?? "");
+  let companyIds = $state(readCompanyIds(page.url.searchParams));
   let sort = $state<SortKey>(parseSortParam(page.url.searchParams.get("sort")));
   let period = $state<PeriodKey>(parsePeriodParam(page.url.searchParams.get("period")));
 
-  let results = $state<MediaItem[]>([]);
+  let results = $state<SearchItem[]>([]);
   let loading = $state(false);
   let error = $state("");
   let pageCount = $state(1);
@@ -74,7 +75,7 @@
     try {
       const res = await searchOrDiscover(opts, next);
       if (token !== fetchToken) return;
-      results = dedupeMedia([...results, ...res.items]);
+      results = mergeSearchItems([...results, ...res.items]);
       hasMore = res.hasMore;
       pageCount = next;
       const params = new URLSearchParams(page.url.search);
@@ -84,7 +85,7 @@
     } catch (err) {
       if (token === fetchToken) loadMoreError = err instanceof Error ? err.message : "Load failed";
     } finally {
-      loadingMore = false;
+      if (token === fetchToken) loadingMore = false;
     }
   }
 
@@ -99,8 +100,7 @@
     genreId = parseIntParam(params.get("genre"));
     year = params.get("year") ?? "";
     month = parseMonthParam(params.get("month"));
-    companyId = parseIntParam(params.get("company"));
-    channelName = params.get("channel") ?? "";
+    companyIds = readCompanyIds(params);
     sort = parseSortParam(params.get("sort"));
     period = parsePeriodParam(params.get("period"));
     restorePages = parsePageParam(params.get("page"));
@@ -112,10 +112,12 @@
     const currentGenre = genreId;
     const currentYear = year.trim();
     const currentMonth = month;
-    const currentCompany = companyId;
+    const currentCompanies = companyIds;
     const currentSort = sort;
     const currentPeriod = period;
 
+    fetchToken++;
+    loadingMore = false;
     let cancelled = false;
     loading = true;
     error = "";
@@ -135,9 +137,9 @@
       if (currentMonth) params.set("month", String(currentMonth));
       else params.delete("month");
       params.delete("provider");
-      if (currentCompany) params.set("company", String(currentCompany));
-      else params.delete("company");
-      if (!currentCompany) params.delete("channel");
+      params.delete("company");
+      for (const id of currentCompanies) params.append("company", String(id));
+      params.delete("channel");
       if (currentSort !== "popular") params.set("sort", currentSort);
       else params.delete("sort");
       if (currentPeriod !== "all") params.set("period", currentPeriod);
@@ -158,17 +160,16 @@
         genreId: currentGenre,
         year: validYear,
         month: currentMonth,
-        companyId: currentCompany,
+        companyIds: currentCompanies,
         sort: currentSort,
         period: currentPeriod,
       };
-      fetchToken++;
       lastRequest = opts;
       loadMoreError = "";
       Promise.all(Array.from({ length: pages }, (_, i) => searchOrDiscover(opts, i + 1)))
         .then((all) => {
           if (cancelled) return;
-          results = dedupeMedia(all.flatMap((res) => res.items));
+          results = mergeSearchItems(all.flatMap((res) => res.items));
           hasMore = all[all.length - 1].hasMore;
           pageCount = pages;
         })
@@ -197,12 +198,7 @@
     bind:month
     bind:sort
     bind:period
-    hasChannel={Boolean(companyId)}
-    {channelName}
-    onClearChannel={() => {
-      companyId = undefined;
-      channelName = "";
-    }}
+    bind:companyIds
   />
 
   {#if error}
@@ -214,23 +210,23 @@
     <p class="status" role="status" aria-live="polite">Searching...</p>
   {:else if results.length === 0}
     <div class="empty-state">
-      <h3>No matching titles</h3>
-      <p>Try a different search term or clear one of your filters.</p>
+      <h3>{hasMore ? "No matches on these pages" : "No matching titles"}</h3>
+      <p>{hasMore ? "Load more titles or adjust your filters." : "Try a different search term or clear one of your filters."}</p>
     </div>
   {:else}
-    <div class="grid">
+    <div class="grid" aria-busy={loading}>
       {#each results as item (`${item.mediaType}-${item.id}`)}
         <MediaCard {item} />
       {/each}
     </div>
-    {#if hasMore}
-      <div class="load-more">
-        <button type="button" class="btn btn-secondary" onclick={loadMore} disabled={loading || loadingMore}>
-          {loadingMore ? "Loading..." : "Load more"}
-        </button>
-        {#if loadMoreError}<p class="load-more-error" role="alert">{loadMoreError}</p>{/if}
-      </div>
-    {/if}
+  {/if}
+  {#if hasMore && !error}
+    <div class="load-more">
+      <button type="button" class="btn btn-secondary" onclick={loadMore} disabled={loading || loadingMore}>
+        {loadingMore ? "Loading..." : "Load more"}
+      </button>
+      {#if loadMoreError}<p class="load-more-error" role="alert">{loadMoreError}</p>{/if}
+    </div>
   {/if}
 </div>
 
@@ -260,6 +256,11 @@
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 10px;
+  }
+
+  .grid[aria-busy="true"] {
+    opacity: 0.5;
+    transition: opacity 160ms ease 300ms;
   }
 
   @media (max-width: 1180px) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

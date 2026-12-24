@@ -1,225 +1,316 @@
 <script lang="ts">
-  import { mediaImage, type ChannelItem } from "#lib/anilist";
+  import { tick } from "svelte";
+  import { appStore } from "#lib/state.svelte";
+  import { FEATURED_STUDIOS, getStudios, searchStudios, type Studio } from "#lib/anilist";
 
-  let { channels }: { channels: ChannelItem[] } = $props();
+  let { home = false, companyIds = $bindable([]) }: {
+    home?: boolean;
+    companyIds?: number[];
+  } = $props();
 
-  let scroller = $state<HTMLDivElement | null>(null);
-  let failedIds = $state<Record<string, boolean>>({});
+  let query = $state("");
+  let term = $derived(query.trim());
+  let remote = $state<Studio[]>([]);
+  let nextPage = $state<number>();
+  let searching = $state(false);
+  let failed = $state(false);
+  let failedLogos = $state<Record<number, boolean>>({});
+  let names = $state<Record<number, string>>(Object.fromEntries(
+    FEATURED_STUDIOS.map((s) => [s.id, s.name]),
+  ));
+  let rail: HTMLDivElement;
+  let width = $state(0);
+  let contentWidth = $state(0);
+  let offset = $state(0);
 
-  function nudge(direction: -1 | 1) {
-    if (!scroller) return;
-    scroller.scrollBy({
-      left: direction * Math.max(260, scroller.clientWidth * 0.75),
-      behavior: "smooth",
-    });
+  const studios = $derived.by(() => {
+    if (!term) return FEATURED_STUDIOS;
+    const matches = new Map<number, Studio>();
+    for (const s of FEATURED_STUDIOS) {
+      if (s.name.toLowerCase().includes(term.toLowerCase())) matches.set(s.id, s);
+    }
+    for (const s of remote) {
+      matches.set(s.id, FEATURED_STUDIOS.find((f) => f.id === s.id) ?? s);
+    }
+    return [...matches.values()];
+  });
+
+  $effect(() => {
+    const missing = companyIds.filter((id) => !names[id]);
+    for (let i = 0; i < missing.length; i += 25) {
+      const ids = missing.slice(i, i + 25);
+      for (const id of ids) names[id] = `Studio #${id}`;
+      getStudios(ids).then((studios) => {
+        for (const studio of studios) names[studio.id] = studio.name;
+      }).catch(() => {
+        // Keep the removable ID label when the name lookup is unavailable.
+      });
+    }
+  });
+
+  let request = 0;
+  $effect(() => {
+    rail.scrollLeft = 0;
+    remote = [];
+    nextPage = undefined;
+    failed = false;
+    searching = Boolean(term);
+    if (!term) return;
+    const timer = setTimeout(() => loadStudios(1), 300);
+    return () => {
+      request++;
+      clearTimeout(timer);
+    };
+  });
+
+  async function loadStudios(page: number) {
+    const current = ++request;
+    searching = true;
+    failed = false;
+    try {
+      const results = await searchStudios(term, page);
+      if (current !== request) return;
+      const start = studios.length;
+      remote = [...remote, ...results.studios];
+      nextPage = results.hasMore ? page + 1 : undefined;
+      if (page > 1) {
+        await tick();
+        rail.querySelectorAll<HTMLButtonElement>("[aria-pressed]")[start]?.focus();
+      }
+    } catch {
+      if (current === request) failed = true;
+    } finally {
+      if (current === request) searching = false;
+    }
   }
 
-  function channelHref(channel: ChannelItem): string {
-    const params = new URLSearchParams();
-    params.set("company", String(channel.companyId));
-    params.set("channel", channel.name);
-    return `/search?${params.toString()}`;
+  function toggle(studio: Studio) {
+    names[studio.id] = studio.name;
+    if (companyIds.includes(studio.id)) remove(studio.id);
+    else companyIds = [...companyIds, studio.id];
+  }
+
+  function remove(id: number) {
+    companyIds = companyIds.filter((value) => value !== id);
   }
 </script>
 
-{#if channels.length > 0}
-  <div class="of-browse-rail channels-rail">
-    <div class="of-browse-rail__head">
-      <h2 class="of-browse-rail__title">Explore Channels</h2>
+{#snippet mark(studio: Studio)}
+  {#if studio.logo && !failedLogos[studio.id]}
+    <img
+      src={studio.logo}
+      alt=""
+      loading="lazy"
+      onerror={() => (failedLogos[studio.id] = true)}
+    />
+    {#if term || home}<span>{studio.name}</span>{/if}
+  {:else}
+    <span>{studio.name}</span>
+  {/if}
+{/snippet}
 
-      <div class="of-browse-rail__arrows">
-        <button
-          type="button"
-          class="of-browse-rail__arrow"
-          aria-label="Scroll Explore Channels left"
-          onclick={() => nudge(-1)}
-        >
-          ‹
-        </button>
-        <button
-          type="button"
-          class="of-browse-rail__arrow"
-          aria-label="Scroll Explore Channels right"
-          onclick={() => nudge(1)}
-        >
-          ›
-        </button>
+<section class:home aria-label="Animation studios">
+  <div class="heading">
+    <h2>{home ? "Explore Studios" : "Studios"}</h2>
+    {#if !home}
+      <label>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="10" cy="10" r="7" />
+          <path d="m15 15 6 6" />
+        </svg>
+        <input type="search" aria-label="Search studios" placeholder="Search studios" bind:value={query} />
+      </label>
+    {/if}
+    {#if !appStore.tvMode && contentWidth > width}
+      <div class="arrows">
+        {#each [-1, 1] as direction}
+          <button
+            type="button"
+            aria-label={direction < 0 ? "Previous studios" : "Next studios"}
+            disabled={direction < 0 ? offset <= 1 : offset + width >= contentWidth - 1}
+            onclick={() => rail.scrollBy({ left: direction * width * 0.8 })}
+          >{direction < 0 ? "‹" : "›"}</button>
+        {/each}
       </div>
-    </div>
+    {/if}
+  </div>
 
-    <div class="channels-viewport" bind:this={scroller}>
-      {#each channels as channel (channel.id)}
-        {@const logoUrl = !failedIds[channel.id] ? mediaImage(channel.logoPath) : null}
-        <a class="channel-card" href={channelHref(channel)} aria-label="Explore {channel.name}">
-          <div class="channel-box" class:is-company={Boolean(logoUrl)}>
-            {#if logoUrl}
-              <img
-                src={logoUrl}
-                alt={channel.name}
-                width="104"
-                height="104"
-                loading="lazy"
-                onerror={() => {
-                  failedIds = { ...failedIds, [channel.id]: true };
-                }}
-              />
-            {:else}
-              <span class="channel-monogram">{channel.monogram}</span>
-            {/if}
-          </div>
-          <span class="channel-name">{channel.name}</span>
-        </a>
+  <div class="rail" bind:this={rail} bind:clientWidth={width} onscroll={(event) => (offset = event.currentTarget.scrollLeft)}>
+    <div class="logos" class:searching={!!term} bind:clientWidth={contentWidth}>
+      {#each studios as studio (studio.id)}
+        {#if home}
+          <a class="chip" href="/search?company={studio.id}" aria-label={studio.name} title={studio.name}>
+            {@render mark(studio)}
+          </a>
+        {:else}
+          <button
+            class="chip"
+            type="button"
+            aria-label={studio.name}
+            title={studio.name}
+            aria-pressed={companyIds.includes(studio.id)}
+            onclick={() => toggle(studio)}
+          >
+            {@render mark(studio)}
+          </button>
+        {/if}
       {/each}
+      {#if nextPage && !searching}
+        {@const page = nextPage}
+        <button class="chip" type="button" onclick={() => loadStudios(page)}>More studios</button>
+      {/if}
+      {#if searching || failed || (!studios.length && !nextPage)}
+        <span class="status" role="status">
+          {searching ? "Searching studios…" : failed ? "Studio search unavailable" : "No studios found"}
+        </span>
+      {/if}
     </div>
   </div>
-{/if}
+
+  {#if companyIds.length}
+    <div class="selected">
+      {#each companyIds as id (id)}
+        {@const name = names[id] ?? `Studio #${id}`}
+        <button type="button" aria-label="Remove {name}" onclick={() => remove(id)}>{name} ×</button>
+      {/each}
+      <button type="button" class="clear" aria-label="Clear all studios" onclick={() => (companyIds = [])}>Clear all</button>
+    </div>
+  {/if}
+</section>
 
 <style>
-  .channels-rail {
-    margin-top: 2rem;
-  }
-
-  .of-browse-rail__head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 0.75rem;
-    min-height: 28px;
-  }
-
-  .of-browse-rail__title {
-    margin: 0;
-    color: var(--text);
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 1.2;
-    letter-spacing: 0.105em;
-    text-transform: uppercase;
-  }
-
-  .of-browse-rail__arrows {
+  .home { margin-top: 2rem; }
+  .heading, .arrows, label, .logos, .selected {
     display: flex;
     align-items: center;
     gap: 10px;
   }
-
-  .of-browse-rail__arrow {
+  .heading { margin-bottom: 6px; }
+  h2 {
+    margin: 0;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.105em;
+  }
+  label {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding-inline: 10px;
+    color: var(--text-muted);
+    min-width: 0;
+  }
+  label:focus-within { border-color: var(--cyan); }
+  input {
+    background: transparent;
+    border: 0;
+    outline: none;
+    padding: 0;
+    color: var(--text);
+    font-size: 0.84rem;
+    height: 34px;
+    width: 148px;
+    min-width: 0;
+    color-scheme: dark;
+  }
+  input::placeholder { color: var(--text-muted); }
+  .arrows { margin-left: auto; }
+  button, .chip {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    color: var(--text-secondary);
+    transition: border-color 160ms ease, background-color 160ms ease;
+  }
+  .arrows button {
     width: 28px;
     height: 28px;
     padding: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: 999px;
-    background: var(--bg-elevated);
-    color: var(--text-secondary);
     font-size: 1.1rem;
     line-height: 1;
-    display: grid;
-    place-items: center;
-    transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease;
   }
-
-  .of-browse-rail__arrow:hover {
-    color: var(--text);
-    border-color: var(--cyan);
-    background: rgba(91, 124, 255, 0.2);
-  }
-
-  .channels-viewport {
-    display: flex;
-    gap: 12px;
+  .arrows button:disabled { opacity: 0.4; }
+  .rail {
     overflow-x: auto;
-    scroll-snap-type: x proximity;
     scrollbar-width: none;
-    padding-block: 4px;
+    scroll-snap-type: x proximity;
+    margin-inline: -5px;
+    scroll-padding-inline: 5px;
   }
-
-  .channels-viewport::-webkit-scrollbar {
-    display: none;
+  @media (prefers-reduced-motion: no-preference) {
+    .rail { scroll-behavior: smooth; }
   }
-
-  .channel-card {
-    flex: 0 0 104px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    text-decoration: none;
+  .logos { width: max-content; padding: 5px; }
+  .chip {
     scroll-snap-align: start;
-    color: rgba(226, 232, 240, 0.78);
-    transition: transform 180ms ease, color 180ms ease;
-  }
-
-  .channel-card:hover {
-    transform: translateY(-3px);
-    color: #ffffff;
-  }
-
-  .channel-box {
-    width: 104px;
-    height: 104px;
-    border-radius: 14px;
-    overflow: hidden;
-    background: #171920;
-    border: 1px solid rgba(148, 163, 184, 0.14);
+    position: relative;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
-    transition: border-color 180ms ease, box-shadow 180ms ease;
+    width: 112px;
+    height: 64px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border-color: var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
   }
-
-  .channel-card:hover .channel-box {
-    border-color: rgba(0, 207, 255, 0.5);
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
-  }
-
-  .channel-box img {
+  .home .chip { width: 148px; height: 104px; padding: 12px 14px 8px; gap: 6px; }
+  .home .chip img { height: 54px; max-width: 106px; }
+  .chip img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-
-  .channel-box.is-company {
-    padding: 14px;
-    background: #ffffff;
-  }
-
-  .channel-box.is-company img {
+    min-height: 0;
+    min-width: 0;
     object-fit: contain;
+    filter: brightness(0) invert(1);
+    opacity: 0.9;
   }
-
-  .channel-monogram {
-    font-size: 0.95rem;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    color: rgba(248, 250, 252, 0.9);
-    text-align: center;
-    padding-inline: 8px;
+  /* Preserve the internal lettering and negative space of opaque artwork. */
+  .chip img:is([src$="pierrot.jpg"], [src$="bones.png"], [src$="toei.png"], [src$="david.png"], [src$="ufotable.png"]) {
+    filter: grayscale(1) invert(1) brightness(1.85);
+    mix-blend-mode: screen;
   }
-
-  .channel-name {
-    font-size: 0.78rem;
-    font-weight: 500;
-    line-height: 1.2;
-    text-align: center;
-    white-space: nowrap;
+  .chip span {
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 100%;
+    white-space: nowrap;
   }
-
+  .searching .chip { width: 148px; height: 80px; padding: 8px; gap: 4px; }
+  .searching img { height: 40px; max-width: 90px; }
+  .status { color: var(--text-muted); font-size: 0.85rem; line-height: 80px; }
+  button:enabled:hover, .chip:hover, .chip[aria-pressed="true"] {
+    border-color: var(--cyan);
+    background: rgba(91, 124, 255, 0.18);
+  }
+  .chip:hover img, .chip[aria-pressed="true"] img { opacity: 1; }
+  .chip[aria-pressed="true"]::after {
+    content: "✓";
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 16px;
+    line-height: 16px;
+    border-radius: 50%;
+    background: var(--cyan);
+    color: var(--bg);
+    font-weight: 800;
+  }
+  .selected { flex-wrap: wrap; margin-top: 6px; gap: 6px; }
+  .selected button {
+    font-size: 0.8rem;
+    padding: 4px 10px;
+    overflow-wrap: anywhere;
+  }
+  .selected .clear { background: transparent; border-color: transparent; color: var(--cyan); }
   @media (max-width: 600px) {
-    .of-browse-rail__arrows {
-      display: none;
-    }
-
-    .channel-card {
-      flex: 0 0 88px;
-    }
-
-    .channel-box {
-      width: 88px;
-      height: 88px;
-      border-radius: 12px;
-    }
+    .arrows { display: none; }
+    input { height: 42px; font-size: 1rem; }
+    .selected button { min-height: 44px; }
+    .chip { width: 96px; padding-inline: 10px; }
+    .home .chip { width: 126px; height: 96px; padding-inline: 8px; }
+    .home .chip img { height: 46px; max-width: 92px; }
   }
 </style>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildEpisodes, dateRange, episodeCount, episodeRanges, EXPLORE_CHANNELS, mapMedia, mapRelations, resolveEpisodeCount, stripHtml } from "./anilist.ts";
+import { buildEpisodes, dateRange, episodeCount, episodeRanges, EXPLORE_CHANNELS, mapMedia, mapRelations, mergeEpisodeFallback, resolveEpisodeCount, stripHtml } from "./anilist.ts";
 
 describe("anilist mapping", () => {
   it("maps format to media type and prefers the English title", () => {
@@ -127,6 +127,31 @@ describe("anilist mapping", () => {
         [2, "Side Story", "movie"],
       ],
     );
+  });
+
+  it("merges Kitsu fallback metadata only for missing episode fields", () => {
+    const base = buildEpisodes(
+      3,
+      [{ title: "Episode 1 - Existing Title", thumbnail: "al1.jpg" }],
+      null,
+      { "1": { overview: "Existing desc" } },
+    );
+    const merged = mergeEpisodeFallback(base, {
+      "1": { title: { en: "Kitsu Title 1" }, image: "k1.jpg", overview: "Kitsu desc 1", runtime: 24 },
+      "2": { title: { en: "Kitsu Title 2" }, image: "k2.jpg", overview: "Kitsu desc 2", runtime: 23, airdate: "2024-01-02" },
+    });
+    assert.equal(merged[0].name, "Existing Title");
+    assert.equal(merged[0].stillPath, "al1.jpg");
+    assert.equal(merged[0].overview, "Existing desc");
+    assert.equal(merged[0].runtime, 24);
+    assert.equal(merged[1].name, "Kitsu Title 2");
+    assert.equal(merged[1].stillPath, "k2.jpg");
+    assert.equal(merged[1].overview, "Kitsu desc 2");
+    assert.equal(merged[1].runtime, 23);
+    assert.equal(merged[1].airDate, "2024-01-02");
+    assert.equal(merged[2].name, "Episode 3");
+    assert.equal(merged[2].stillPath, null);
+    assert.equal(merged[2].overview, "");
   });
 
   it("chunks episode ranges only when count exceeds chunk size", () => {
