@@ -5,6 +5,7 @@ import {
   checkServerHealth,
   dedupeAgainstOpenPrs,
   extractCandidates,
+  extractTemplatesFromText,
   parseExistingProviders,
 } from "./sync-servers.mjs";
 
@@ -43,6 +44,15 @@ describe("sync-servers", () => {
     assert.equal(invalid.length, 0);
   });
 
+  it("extracts anime templates from community docs", () => {
+    const md = "Sub: https://anihost.example/stream/ani/${anilist_id}/${ep}/sub";
+    const found = extractTemplatesFromText(md, "animebai");
+    assert.equal(found.length, 1);
+    assert.equal(found[0].url, "https://anihost.example/stream/ani/{anilistId}/1/sub");
+    assert.equal(found[0].tvUrl, "https://anihost.example/stream/ani/{anilistId}/{episode}/sub");
+    assert.equal(found[0].label, "Anihost (Sub)");
+  });
+
   it("dedupes candidates already mentioned in open PRs", () => {
     const candidates = [
       { id: "builtin-alpha", label: "Alpha", url: "https://alpha.example/ani/{anilistId}" },
@@ -54,15 +64,18 @@ describe("sync-servers", () => {
     assert.deepEqual(filtered.map((c) => c.id), ["builtin-beta"]);
   });
 
-  it("checks server health and rejects parked or error responses", async () => {
+  it("enforces strict HTTP 200 + player marker health check", async () => {
     const cand = { id: "builtin-x", label: "X", url: "https://x.example/ani/{anilistId}/1/sub" };
     const ok = await checkServerHealth(cand, { anilistId: 199 }, async () => new Response("<html><video/></html>", { status: 200 }));
     assert.equal(ok.ok, true);
 
-    const bad = await checkServerHealth(cand, { anilistId: 199 }, async () => new Response("Not Found", { status: 404 }));
-    assert.equal(bad.ok, false);
+    const noPlayer = await checkServerHealth(cand, { anilistId: 199 }, async () => new Response("<html><body>Hello</body></html>", { status: 200 }));
+    assert.equal(noPlayer.ok, false);
 
-    const parked = await checkServerHealth(cand, { anilistId: 199 }, async () => new Response("This domain for sale", { status: 200 }));
+    const redirect = await checkServerHealth(cand, { anilistId: 199 }, async () => new Response("<html><video/></html>", { status: 302 }));
+    assert.equal(redirect.ok, false);
+
+    const parked = await checkServerHealth(cand, { anilistId: 199 }, async () => new Response("This domain for sale <video/>", { status: 200 }));
     assert.equal(parked.ok, false);
   });
 
