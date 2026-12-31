@@ -2,13 +2,26 @@
   import ChannelRow from "#lib/components/ChannelRow.svelte";
   import Menu from "#lib/components/ui/Menu.svelte";
   import Segmented from "#lib/components/ui/Segmented.svelte";
-  import { COMMON_GENRES, type PeriodKey, type SortKey } from "#lib/anilist";
+  import {
+    COMMON_GENRES,
+    MIN_RATING_OPTIONS,
+    ORIGIN_COUNTRIES,
+    type PeriodKey,
+    type RuntimeKey,
+    type SortKey,
+  } from "#lib/anilist";
   import type { MediaType } from "#lib/types";
 
   const SORTS = [
     { label: "Most Popular", value: "popular" },
     { label: "Most Viewed", value: "views" },
     { label: "Top Rated", value: "rating" },
+  ];
+  const RUNTIMES: Array<{ label: string; value: RuntimeKey }> = [
+    { label: "Any Length", value: "all" },
+    { label: "Under 15m", value: "short" },
+    { label: "15–30m", value: "medium" },
+    { label: "30m+", value: "long" },
   ];
   const PERIODS = [
     { label: "All Time", value: "all" },
@@ -36,21 +49,40 @@
     query = $bindable(),
     mediaType = $bindable(),
     genreId = $bindable(),
+    country = $bindable(),
+    minRating = $bindable(),
+    runtime = $bindable(),
     year = $bindable(),
     month = $bindable(),
     sort = $bindable(),
     period = $bindable(),
     companyIds = $bindable(),
+    hasPerson,
+    personName,
+    onClearPerson,
   }: {
     query: string;
     mediaType: "all" | MediaType;
     genreId: number | undefined;
+    country: string;
+    minRating: number | undefined;
+    runtime: RuntimeKey;
     year: string;
     month: number | undefined;
     sort: SortKey;
     period: PeriodKey;
     companyIds: number[];
+    hasPerson: boolean;
+    personName: string;
+    onClearPerson: () => void;
   } = $props();
+
+  let showMore = $state(false);
+  const queryActive = $derived(Boolean(query.trim()));
+  const discoverDisabled = $derived(queryActive || hasPerson);
+  const extraActiveCount = $derived(
+    (minRating ? 1 : 0) + (runtime !== "all" && !discoverDisabled ? 1 : 0),
+  );
 </script>
 
 <header class="filters-bar">
@@ -61,10 +93,12 @@
     </svg>
     <input
       type="search"
+      name="q"
+      autocomplete="off"
       class="search-input"
       bind:value={query}
-      placeholder="What are you looking for?"
-      aria-label="Search titles"
+      placeholder="Search titles, AniList ID, or mal:16498…"
+      aria-label="Search titles, AniList ID, or MAL ID"
     />
   </div>
 
@@ -87,17 +121,25 @@
     >{COMMON_GENRES.find((g) => g.id === genreId)?.name ?? "All Genres"}</Menu>
 
     <Menu
+      label="Filter by country"
+      selected={country}
+      disabled={discoverDisabled}
+      items={[{ label: "All Countries", value: "" }, ...ORIGIN_COUNTRIES.map((c) => ({ label: c.name, value: c.code }))]}
+      onselect={(v) => (country = v)}
+    >{discoverDisabled ? "All Countries" : (ORIGIN_COUNTRIES.find((c) => c.code === country)?.name ?? "All Countries")}</Menu>
+
+    <Menu
       label="Sort by"
       selected={sort}
-      disabled={!!query.trim()}
+      disabled={discoverDisabled}
       items={SORTS}
       onselect={(v) => (sort = v === "rating" || v === "views" ? v : "popular")}
-    >{SORTS.find((s) => s.value === sort)?.label}</Menu>
+    >{discoverDisabled ? "Most Popular" : SORTS.find((s) => s.value === sort)?.label}</Menu>
 
     <Menu
       label="Release period"
       selected={period}
-      disabled={!!query.trim()}
+      disabled={discoverDisabled}
       items={PERIODS}
       onselect={(v) => {
         period = v === "week" || v === "month" || v === "year" ? v : "all";
@@ -106,25 +148,29 @@
           month = undefined;
         }
       }}
-    >{PERIODS.find((o) => o.value === period)?.label}</Menu>
+    >{discoverDisabled ? "All Time" : PERIODS.find((o) => o.value === period)?.label}</Menu>
 
     <Menu
       label="Release month"
       selected={String(month ?? "")}
+      disabled={discoverDisabled}
       items={MONTHS}
       onselect={(v) => {
         const n = v ? Number(v) : 0;
         month = Number.isInteger(n) && n >= 1 && n <= 12 ? n : undefined;
         if (month) period = "all";
       }}
-    >{MONTHS.find((m) => m.value === String(month ?? ""))?.label ?? "All Months"}</Menu>
+    >{discoverDisabled ? "All Months" : (MONTHS.find((m) => m.value === String(month ?? ""))?.label ?? "All Months")}</Menu>
 
     <input
       type="text"
+      name="year"
+      autocomplete="off"
       class="year-input"
       inputmode="numeric"
       maxlength="4"
       placeholder="Year"
+      disabled={discoverDisabled}
       value={year}
       oninput={(e) => {
         year = e.currentTarget.value;
@@ -132,7 +178,49 @@
       }}
       aria-label="Release year"
     />
+
+    <button
+      type="button"
+      class="btn btn-secondary more-toggle"
+      aria-expanded={showMore}
+      onclick={() => (showMore = !showMore)}
+    >
+      More filters
+      {#if extraActiveCount > 0}
+        <span class="more-badge">{extraActiveCount}</span>
+      {/if}
+    </button>
+
+    {#if hasPerson}
+      <button
+        type="button"
+        class="person-chip"
+        aria-label={`Clear person filter: ${personName || "Person"}`}
+        onclick={onClearPerson}
+      >
+        {personName || "Person"} <span aria-hidden="true">×</span>
+      </button>
+    {/if}
   </div>
+
+  {#if showMore}
+    <div class="filter-row filter-row--more">
+      <Menu
+        label="Minimum score"
+        selected={String(minRating ?? "")}
+        items={[{ label: "Any Score", value: "" }, ...MIN_RATING_OPTIONS.map((r) => ({ label: `${r}+ ★`, value: String(r) }))]}
+        onselect={(v) => (minRating = v ? Number(v) : undefined)}
+      >{minRating ? `${minRating}+ ★` : "Any Score"}</Menu>
+
+      <Menu
+        label="Filter by episode length"
+        selected={runtime}
+        disabled={discoverDisabled}
+        items={RUNTIMES}
+        onselect={(v) => (runtime = v === "short" || v === "medium" || v === "long" ? v : "all")}
+      >{discoverDisabled ? "Any Length" : (RUNTIMES.find((r) => r.value === runtime)?.label ?? "Any Length")}</Menu>
+    </div>
+  {/if}
   <ChannelRow bind:companyIds />
 </header>
 
@@ -175,6 +263,50 @@
     flex-wrap: wrap;
     gap: 0.75rem 1.25rem;
     align-items: center;
+  }
+
+  .filter-row--more {
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .more-toggle {
+    font-size: 0.84rem;
+  }
+
+  .more-badge {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.2rem;
+    height: 1.2rem;
+    padding: 0 0.3rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .person-chip {
+    border: 1px solid rgba(0, 207, 255, 0.45);
+    background: rgba(91, 124, 255, 0.16);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 0.35rem 0.75rem;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+  }
+
+  .person-chip:active { transform: scale(0.97); }
+
+  @media (hover: hover) and (pointer: fine) {
+    .person-chip:hover {
+      background: rgba(91, 124, 255, 0.28);
+      border-color: var(--cyan);
+    }
   }
 
   .year-input {
