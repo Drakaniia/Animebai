@@ -8,7 +8,14 @@
   import WatchEpisodes from "#lib/components/WatchEpisodes.svelte";
   import { landscapeFullscreen } from "#lib/fullscreen";
   import { appStore } from "#lib/state.svelte";
-  import { fetchMediaDetail, fetchSeasonEpisodes, mediaImage } from "#lib/anilist";
+  import {
+    fetchAniZip,
+    fetchKitsuAgeRating,
+    fetchMediaDetail,
+    fetchSeasonEpisodes,
+    imdbIdFromAniZip,
+    mediaImage,
+  } from "#lib/anilist";
   import { buildDownloadItem, loadOrderedStreams } from "#lib/watch-helpers";
   import type { SkipQuery } from "#lib/aniskip";
   import type { OnlineSubtitleQuery } from "#lib/subtitles";
@@ -38,6 +45,8 @@
   let providerErrors = $state<Array<{ provider: string; message: string }>>([]);
   let loadingStreams = $state(false);
   let showTrailer = $state(false);
+  let anizipImdbId = $state<string | null>(null);
+  let certification = $state<string | null>(null);
 
   const inWatchlist = $derived(
     detail ? appStore.isInWatchlist(detail.id, detail.mediaType) : false,
@@ -122,6 +131,27 @@
       .finally(() => {
         if (!cancelled) loading = false;
       });
+
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    const d = detail;
+    anizipImdbId = null;
+    certification = null;
+    if (!d) return;
+
+    let cancelled = false;
+    fetchAniZip(d.id)
+      .then(async (az) => {
+        if (cancelled || !az) return;
+        anizipImdbId = imdbIdFromAniZip(az);
+        const rating = await fetchKitsuAgeRating(az.mappings?.kitsu_id);
+        if (!cancelled) certification = rating;
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -341,7 +371,7 @@
         <MediaRow title="Prequels & Sequels" items={detail.relations} />
       {/if}
 
-      <WatchDetails {detail} />
+      <WatchDetails {detail} imdbId={anizipImdbId} {certification} />
 
       {#if detail.recommendations.length > 0}
         <MediaRow title="More Like This" items={detail.recommendations} />

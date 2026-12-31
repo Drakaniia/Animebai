@@ -1,5 +1,6 @@
 <script lang="ts">
   import { episodeRanges, mediaImage } from "#lib/anilist";
+  import Segmented from "#lib/components/ui/Segmented.svelte";
   import Sheet from "#lib/components/ui/Sheet.svelte";
   import type { Episode, SeasonSummary } from "#lib/types";
 
@@ -26,8 +27,25 @@
   const CHUNK_SIZE = 50;
   let modalOpen = $state(false);
   let manualRange = $state<number | "all" | null>(null);
+  let view = $state<"cards" | "ratings">("cards");
   let brokenStills = $state<Record<number, boolean>>({});
   let brokenFallback = $state(false);
+
+  const ratedEpisodes = $derived(episodes.filter((ep) => ep.voteAverage > 0));
+  const showRatings = $derived(view === "ratings" && ratedEpisodes.length > 0);
+  const seasonAvg = $derived(
+    ratedEpisodes.length > 0
+      ? ratedEpisodes.reduce((sum, ep) => sum + ep.voteAverage, 0) / ratedEpisodes.length
+      : 0,
+  );
+
+  function ratingTier(score: number): string {
+    if (!score || score <= 0) return "unrated";
+    if (score >= 8.5) return "awesome";
+    if (score >= 7.5) return "great";
+    if (score >= 6.5) return "good";
+    return "low";
+  }
 
   const ranges = $derived(episodeRanges(episodes.length, CHUNK_SIZE));
   const defaultRangeIndex = $derived(
@@ -117,8 +135,12 @@
         </div>
         <div class="ep-info">
           <strong>{ep.episodeNumber}. {ep.name}</strong>
-          {#if ep.runtime}
-            <small>{ep.runtime}m</small>
+          {#if ep.voteAverage > 0 || ep.runtime}
+            <small>
+              {#if ep.voteAverage > 0}<span class="ep-rating">★ {ep.voteAverage.toFixed(1)}</span>{/if}
+              {#if ep.voteAverage > 0 && ep.runtime} · {/if}
+              {#if ep.runtime}{ep.runtime}m{/if}
+            </small>
           {/if}
           <p class:muted-desc={!ep.overview}>{ep.overview || "No episode description available."}</p>
         </div>
@@ -127,10 +149,44 @@
   </div>
 {/snippet}
 
+{#snippet ratingGrid(list: Episode[])}
+  <div class="rating-grid">
+    {#each list as ep (ep.id)}
+      <button
+        type="button"
+        class={`rating-tile ${ratingTier(ep.voteAverage)}`}
+        class:active={ep.episodeNumber === selectedEpisode}
+        aria-current={ep.episodeNumber === selectedEpisode ? "true" : undefined}
+        aria-label={`Episode ${ep.episodeNumber}: ${ep.name}${ep.voteAverage > 0 ? `, rated ${ep.voteAverage.toFixed(1)} out of 10` : ", unrated"}`}
+        title={`E${ep.episodeNumber}: ${ep.name}${ep.voteAverage > 0 ? ` (${ep.voteAverage.toFixed(1)}/10)` : ""}`}
+        onclick={() => pickEpisode(ep.episodeNumber)}
+      >
+        <small>E{ep.episodeNumber}</small>
+        <strong>{ep.voteAverage > 0 ? ep.voteAverage.toFixed(1) : "—"}</strong>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
 <section class="episodes-section">
   <div class="season-bar">
-    <h2>EPISODES</h2>
+    <div class="season-heading">
+      <h2>EPISODES</h2>
+      {#if seasonAvg > 0}
+        <span class="season-avg">★ {seasonAvg.toFixed(1)} avg</span>
+      {/if}
+    </div>
     <div class="season-actions">
+      {#if ratedEpisodes.length > 0}
+        <Segmented
+          label="Episode view"
+          bind:value={view}
+          options={[
+            { label: "Cards", value: "cards" },
+            { label: "Ratings", value: "ratings" },
+          ]}
+        />
+      {/if}
       <div class="season-pills">
         {#each seasons as season (season.seasonNumber)}
           <button
@@ -163,14 +219,22 @@
   {:else if episodes.length > 0}
     {@render rangeBar(false)}
     <div class="episodes-scroll">
-      {@render episodeGrid(visibleEpisodes)}
+      {#if showRatings}
+        {@render ratingGrid(visibleEpisodes)}
+      {:else}
+        {@render episodeGrid(visibleEpisodes)}
+      {/if}
     </div>
   {/if}
 </section>
 
 <Sheet bind:open={modalOpen} title="Episodes ({episodes.length})" wide>
   {@render rangeBar(true)}
-  {@render episodeGrid(visibleEpisodes)}
+  {#if showRatings}
+    {@render ratingGrid(visibleEpisodes)}
+  {:else}
+    {@render episodeGrid(visibleEpisodes)}
+  {/if}
 </Sheet>
 
 <style>
@@ -194,6 +258,66 @@
   .season-bar h2 {
     margin: 0;
     font-size: 1.2rem;
+  }
+
+  .season-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .season-avg {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--gold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ep-rating {
+    color: var(--gold);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rating-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+    gap: 0.5rem;
+  }
+
+  .rating-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.12rem;
+    padding: 0.55rem 0.4rem;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: var(--bg-elevated);
+    color: #fff;
+    cursor: pointer;
+    transition: transform 120ms ease, border-color 120ms ease;
+  }
+
+  .rating-tile small {
+    font-size: 0.72rem;
+    color: rgba(255, 255, 255, 0.94);
+  }
+
+  .rating-tile strong {
+    font-size: 0.96rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .rating-tile.awesome { background: #0f766e; }
+  .rating-tile.great { background: #166534; }
+  .rating-tile.good { background: #854d0e; }
+  .rating-tile.low { background: #b91c1c; }
+  .rating-tile.unrated { color: var(--text-muted); border-color: var(--border); }
+  .rating-tile.unrated small { color: var(--text-muted); }
+  .rating-tile.active { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+  @media (hover: hover) and (pointer: fine) {
+    .rating-tile:hover { transform: translateY(-1px); }
   }
 
   .season-actions {
