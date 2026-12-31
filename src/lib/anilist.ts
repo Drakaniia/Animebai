@@ -1,4 +1,16 @@
-import type { CastMember, Episode, Genre, MediaDetail, MediaItem, MediaType, RelatedMedia, TmdbMapping } from "./types.ts";
+import type {
+  CastMember,
+  CrewMember,
+  Episode,
+  Genre,
+  MediaDetail,
+  MediaItem,
+  MediaType,
+  PersonDetail,
+  RelatedMedia,
+  StudioSummary,
+  TmdbMapping,
+} from "./types.ts";
 import { nextSeasonInfo, toIsoDate, type UpcomingItem } from "./upcoming.ts";
 
 const ANILIST_URL = "https://graphql.anilist.co";
@@ -61,16 +73,75 @@ export const EXPLORE_CHANNELS: ChannelItem[] = [
 
 export type SortKey = "popular" | "views" | "rating";
 export type PeriodKey = "all" | "week" | "month" | "year";
+export type RuntimeKey = "all" | "short" | "medium" | "long";
+
+export const ORIGIN_COUNTRIES = [
+  { code: "JP", name: "Japan" },
+  { code: "CN", name: "China" },
+  { code: "KR", name: "South Korea" },
+  { code: "TW", name: "Taiwan" },
+  { code: "US", name: "United States" },
+] as const;
+
+export const VALID_COUNTRIES = new Set<string>(ORIGIN_COUNTRIES.map((c) => c.code));
+
+export function countryLabel(code: string): string {
+  const upper = code.trim().toUpperCase();
+  return ORIGIN_COUNTRIES.find((c) => c.code === upper)?.name ?? upper;
+}
+
+export const MIN_RATING_OPTIONS = [6, 7, 8, 9] as const;
 
 export interface SearchFilterOptions {
   query: string;
   mediaType: "all" | MediaType;
   genreId?: number;
+  country?: string;
+  minRating?: number;
+  runtime?: RuntimeKey;
+  personId?: number;
   year?: string;
   month?: number;
   companyIds?: number[];
   sort?: SortKey;
   period?: PeriodKey;
+}
+
+/** Parses direct AniList/MAL IDs or URLs (e.g. "16498", "mal:16498", "al:16498", or anime URLs). */
+export function parseIdQuery(query: string): { source: "anilist" | "mal" | "auto"; id: number } | null {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+  const prefixed = /^(mal|al|anilist):(\d+)$/i.exec(trimmed);
+  if (prefixed) {
+    const id = Number(prefixed[2]);
+    return Number.isSafeInteger(id) && id > 0 ? { source: prefixed[1].toLowerCase() === "mal" ? "mal" : "anilist", id } : null;
+  }
+  const alUrl = /anilist\.co\/anime\/(\d+)/i.exec(trimmed);
+  if (alUrl) {
+    const id = Number(alUrl[1]);
+    return Number.isSafeInteger(id) && id > 0 ? { source: "anilist", id } : null;
+  }
+  const malUrl = /myanimelist\.net\/anime\/(\d+)/i.exec(trimmed);
+  if (malUrl) {
+    const id = Number(malUrl[1]);
+    return Number.isSafeInteger(id) && id > 0 ? { source: "mal", id } : null;
+  }
+  if (/^\d{1,8}$/.test(trimmed)) {
+    const id = Number(trimmed);
+    return Number.isSafeInteger(id) && id > 0 ? { source: "auto", id } : null;
+  }
+  return null;
+}
+
+/** Matches valid IMDb title IDs (e.g. tt2560140). */
+export function isValidImdbId(value: string | null | undefined): value is string {
+  return typeof value === "string" && /^tt\d{6,10}$/i.test(value.trim());
+}
+
+/** Parses AniZip episode rating strings into a 0–10 score, or 0 when missing/invalid. */
+export function parseEpisodeRating(value: unknown): number {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(n) && n > 0 && n <= 10 ? n : 0;
 }
 
 export interface HomeCatalog {
@@ -283,20 +354,52 @@ interface RawRelationEdge {
   node: (RawMedia & { type?: string | null }) | null;
 }
 
+interface RawStaffEdge {
+  role: string | null;
+  node: { id: number; name: { full: string }; image: { medium: string | null } | null } | null;
+}
+
 interface RawDetail extends RawMedia {
   episodes: number | null;
   duration: number | null;
   status: string | null;
+  countryOfOrigin: string | null;
   nextAiringEpisode: { episode: number } | null;
   streamingEpisodes: Array<{ title: string | null; thumbnail: string | null }> | null;
+  studios?: { nodes: StudioSummary[] };
+  staff: { edges: RawStaffEdge[] } | null;
   characters: {
     edges: Array<{
       node: { id: number; name: { full: string }; image: { medium: string | null } | null };
-      voiceActors: Array<{ name: { full: string } }>;
+      voiceActors: Array<{ id: number; name: { full: string }; image: { medium: string | null } | null }>;
     }>;
   } | null;
   relations: { edges: RawRelationEdge[] } | null;
   recommendations: { nodes: Array<{ mediaRecommendation: RawMedia | null }> } | null;
+}
+
+const KEY_STAFF_ROLES = /^(original creator|director|chief director|series composition|script|character design|music|art director)\b/i;
+
+/** Deduplicates key anime staff credits, combining roles per person up to 6 entries. */
+export function mapCrew(edges: RawStaffEdge[] | null | undefined): CrewMember[] {
+  const byId = new Map<number, CrewMember>();
+  for (const edge of edges ?? []) {
+    const node = edge.node;
+    const role = (edge.role ?? "").replace(/\s*\([^)]*\)\s*/g, "").trim();
+    if (!node || !role || !KEY_STAFF_ROLES.test(role)) continue;
+    const existing = byId.get(node.id);
+    if (existing) {
+      if (!existing.role.split(" / ").includes(role)) existing.role = `${existing.role} / ${role}`;
+    } else if (byId.size < 6) {
+      byId.set(node.id, {
+        id: node.id,
+        name: node.name.full,
+        role,
+        profilePath: node.image?.medium ?? null,
+      });
+    }
+  }
+  return [...byId.values()];
 }
 
 const RELATION_LABELS: Record<string, string> = {
@@ -331,10 +434,14 @@ export function mapRelations(edges: RawRelationEdge[] | null | undefined): Relat
 }
 
 const DETAIL_QUERY = `query ($id: Int) { Media(id: $id, type: ANIME) {
-  ${CARD_FIELDS} episodes duration status nextAiringEpisode { episode }
+  ${CARD_FIELDS} episodes duration status countryOfOrigin nextAiringEpisode { episode }
+  studios(isMain: true) { nodes { id name } }
+  staff(sort: [RELEVANCE, ID], perPage: 16) {
+    edges { role node { id name { full } image { medium } } }
+  }
   streamingEpisodes { title thumbnail }
   characters(sort: [ROLE, RELEVANCE, ID], perPage: 12) {
-    edges { node { id name { full } image { medium } } voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) { name { full } } }
+    edges { node { id name { full } image { medium } } voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) { id name { full } image { medium } } }
   }
   relations { edges { relationType(version: 2) node {
     type id format title { english romaji native } coverImage { extraLarge } bannerImage startDate { year month day } averageScore genres
@@ -375,13 +482,14 @@ const ANIZIP_URL = "https://api.ani.zip/mappings?anilist_id=";
 const KITSU_URL = "https://kitsu.io/api/edge";
 // shortcut: caps Kitsu fallback at 200 episodes (10 pages × 20) to avoid stalling long-runners; upgrade to lazy per-range fetch if needed.
 const MAX_KITSU_PAGES = 10;
-interface AniZipData {
-  mappings?: { anilist_id?: number; themoviedb_id?: string | number; kitsu_id?: string | number; type?: string };
+export interface AniZipData {
+  mappings?: { anilist_id?: number; themoviedb_id?: string | number; kitsu_id?: string | number; imdb_id?: string | null; type?: string };
   episodes?: Record<string, AniZipEpisode>;
 }
 
 const anizipCache = new Map<number, Promise<AniZipData | null>>();
 const kitsuCache = new Map<number, Promise<Record<string, AniZipEpisode> | null>>();
+const kitsuRatingCache = new Map<number, Promise<string | null>>();
 
 export interface AniZipEpisode {
   seasonNumber?: number;
@@ -394,6 +502,7 @@ export interface AniZipEpisode {
   length?: number;
   airDate?: string;
   airdate?: string;
+  rating?: string | number | null;
 }
 
 /** MyAnimeList's total episode count via Jikan; null when unknown or the request fails. */
@@ -459,6 +568,33 @@ function titleCase(value: string | null): string {
   return (value ?? "").toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
+/** Extracts a validated IMDb title ID from AniZip mappings when present. */
+export function imdbIdFromAniZip(data: AniZipData | null): string | null {
+  const id = data?.mappings?.imdb_id?.trim();
+  return isValidImdbId(id) ? id : null;
+}
+
+/** Age rating (G/PG/R/R18) from Kitsu using a known Kitsu ID; null on failure. */
+export function fetchKitsuAgeRating(kitsuId: string | number | undefined): Promise<string | null> {
+  const id = Number(kitsuId);
+  if (!Number.isSafeInteger(id) || id <= 0) return Promise.resolve(null);
+  let pending = kitsuRatingCache.get(id);
+  if (!pending) {
+    pending = fetch(`${KITSU_URL}/anime/${id}?fields[anime]=ageRating`, { signal: AbortSignal.timeout(5000) })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((body: { data?: { attributes?: { ageRating?: string | null } } } | null) => {
+        const rating = body?.data?.attributes?.ageRating?.trim();
+        return rating || null;
+      })
+      .catch(() => {
+        kitsuRatingCache.delete(id);
+        return null;
+      });
+    kitsuRatingCache.set(id, pending);
+  }
+  return pending;
+}
+
 export async function fetchMediaDetail(id: number): Promise<MediaDetail> {
   const raw = await fetchRawDetail(id);
   const item = mapMedia(raw);
@@ -466,10 +602,12 @@ export async function fetchMediaDetail(id: number): Promise<MediaDetail> {
   const epCount = episodeCount(raw);
   const cast: CastMember[] = (raw.characters?.edges ?? []).map((e) => ({
     id: e.node.id,
+    voiceActorId: e.voiceActors[0]?.id ?? null,
     name: e.voiceActors[0]?.name.full ?? e.node.name.full,
     character: e.node.name.full,
     profilePath: e.node.image?.medium ?? null,
   }));
+  const studios = (raw.studios?.nodes ?? []).slice(0, 6).map((s) => ({ id: s.id, name: s.name }));
   return {
     ...item,
     tagline: raw.title.native && raw.title.native !== item.title ? raw.title.native : "",
@@ -479,6 +617,9 @@ export async function fetchMediaDetail(id: number): Promise<MediaDetail> {
     trailerKey: item.trailerKey ?? null,
     imdbId: null,
     malId: raw.idMal,
+    originCountry: raw.countryOfOrigin?.trim().toUpperCase() || null,
+    studios,
+    crew: mapCrew(raw.staff?.edges),
     cast,
     seasons:
       item.mediaType === "tv"
@@ -518,7 +659,7 @@ export function buildEpisodes(
       stillPath: al?.still || az?.image || null,
       runtime: runtime ?? az?.runtime ?? az?.length ?? null,
       airDate: az?.airDate || az?.airdate || null,
-      voteAverage: 0,
+      voteAverage: parseEpisodeRating(az?.rating),
     };
   });
 }
@@ -696,11 +837,75 @@ export async function getStudios(ids: number[]) {
   return data.Page.studios;
 }
 
+const staffCache = new Map<number, Promise<PersonDetail | null>>();
+
+interface RawStaffMediaNode extends RawMedia {
+  type?: string;
+  isAdult?: boolean;
+}
+
+/** Fetches an AniList Staff/VA profile and deduplicated anime credits; cached per ID. */
+export function fetchPersonDetail(id: number): Promise<PersonDetail | null> {
+  if (!Number.isSafeInteger(id) || id <= 0) return Promise.resolve(null);
+  let pending = staffCache.get(id);
+  if (!pending) {
+    pending = anilist<{
+      Staff: {
+        id: number;
+        name: { full: string; native: string | null };
+        description: string | null;
+        image: { large: string | null } | null;
+        primaryOccupations: string[] | null;
+        dateOfBirth: FuzzyDate | null;
+        homeTown: string | null;
+        staffMedia: { nodes: RawStaffMediaNode[] } | null;
+        characterMedia: { nodes: RawStaffMediaNode[] } | null;
+      } | null;
+    }>(
+      `query ($id: Int) {
+        Staff(id: $id) {
+          id name { full native } description(asHtml: false) image { large }
+          primaryOccupations dateOfBirth { year month day } homeTown
+          staffMedia(sort: POPULARITY_DESC, page: 1, perPage: 24) { nodes { ${CARD_FIELDS} type isAdult } }
+          characterMedia(sort: POPULARITY_DESC, page: 1, perPage: 24) { nodes { ${CARD_FIELDS} type isAdult } }
+        }
+      }`,
+      { id },
+    )
+      .then((d) => {
+        const s = d.Staff;
+        if (!s) return null;
+        const nodes = [...(s.characterMedia?.nodes ?? []), ...(s.staffMedia?.nodes ?? [])].filter(
+          (m) => m && !m.isAdult && (!m.type || m.type === "ANIME"),
+        );
+        return {
+          id: s.id,
+          name: s.name.full,
+          nativeName: s.name.native,
+          biography: stripHtml(s.description),
+          profilePath: s.image?.large ?? null,
+          knownFor: (s.primaryOccupations ?? []).join(", "),
+          birthday: fuzzyToIso(s.dateOfBirth) || null,
+          placeOfBirth: s.homeTown?.trim() || null,
+          credits: mapAll(nodes),
+        };
+      })
+      .catch(() => {
+        staffCache.delete(id);
+        return null;
+      });
+    staffCache.set(id, pending);
+  }
+  return pending;
+}
+
 type StudioMedia = RawMedia & {
   type: string;
   isAdult: boolean;
   popularity: number;
   trending: number;
+  countryOfOrigin: string | null;
+  duration: number | null;
 };
 
 // Each studio has its own sorted connection. Keep the combined list ordered after loading more.
@@ -714,10 +919,27 @@ export function mergeSearchItems(items: SearchItem[]): SearchItem[] {
   return unique;
 }
 
+function runtimeBounds(runtime: RuntimeKey | undefined): { minDur?: number; maxDur?: number } {
+  if (runtime === "short") return { maxDur: 15 };
+  if (runtime === "medium") return { minDur: 14, maxDur: 31 };
+  if (runtime === "long") return { minDur: 29 };
+  return {};
+}
+
+function matchesRuntime(duration: number | null | undefined, runtime: RuntimeKey | undefined): boolean {
+  if (!runtime || runtime === "all") return true;
+  const d = duration ?? 0;
+  if (d <= 0) return false;
+  if (runtime === "short") return d < 15;
+  if (runtime === "medium") return d >= 15 && d <= 30;
+  return d >= 30;
+}
+
 async function discoverStudios(ids: number[], opts: SearchFilterOptions, page: number, sort: string) {
   type CreditList = { media: { pageInfo: { hasNextPage: boolean }; nodes: StudioMedia[] } };
   const { from, to } = dateRange(opts);
-  const filtered = opts.mediaType !== "all" || opts.genreId || from || to;
+  const country = opts.country?.trim().toUpperCase() || undefined;
+  const filtered = opts.mediaType !== "all" || opts.genreId || from || to || country || opts.minRating || (opts.runtime && opts.runtime !== "all");
   const items: SearchItem[] = [];
   let hasMore = false;
   // AniList caps Page.studios at 25. Batch selections and keep each response small.
@@ -728,7 +950,7 @@ async function discoverStudios(ids: number[], opts: SearchFilterOptions, page: n
         Page(perPage: 25) { studios(id_in: $ids) {
           media(isMain: true, sort: $sort, page: $page, perPage: $size) {
             pageInfo { hasNextPage }
-            nodes { ${CARD_FIELDS} type isAdult popularity trending }
+            nodes { ${CARD_FIELDS} type isAdult popularity trending countryOfOrigin duration }
           }
         } }
       }`,
@@ -745,6 +967,9 @@ async function discoverStudios(ids: number[], opts: SearchFilterOptions, page: n
         if (raw.type !== "ANIME" || raw.isAdult) continue;
         if (opts.mediaType === "movie" && raw.format !== "MOVIE") continue;
         if (opts.mediaType === "tv" && !TV_FORMATS.includes(raw.format ?? "")) continue;
+        if (country && raw.countryOfOrigin?.toUpperCase() !== country) continue;
+        if (opts.minRating && ((raw.averageScore ?? 0) / 10) < opts.minRating) continue;
+        if (!matchesRuntime(raw.duration, opts.runtime)) continue;
         const item = mapMedia(raw);
         if (opts.genreId && !item.genreIds.includes(opts.genreId)) continue;
         const date = raw.startDate;
@@ -758,31 +983,78 @@ async function discoverStudios(ids: number[], opts: SearchFilterOptions, page: n
   return { items: mergeSearchItems(items), hasMore };
 }
 
+async function lookupMediaById(target: { source: "anilist" | "mal" | "auto"; id: number }): Promise<SearchItem[]> {
+  const fetchOne = async (by: "id" | "idMal"): Promise<RawMedia | null> => {
+    try {
+      const data = await anilist<{ Media: RawMedia | null }>(
+        `query ($id: Int) { Media(${by}: $id, type: ANIME, isAdult: false) { ${CARD_FIELDS} } }`,
+        { id: target.id },
+      );
+      return data.Media;
+    } catch {
+      return null;
+    }
+  };
+  if (target.source === "mal") {
+    const found = await fetchOne("idMal");
+    return found ? [mapMedia(found)] : [];
+  }
+  if (target.source === "anilist") {
+    const found = await fetchOne("id");
+    return found ? [mapMedia(found)] : [];
+  }
+  const [byAl, byMal] = await Promise.all([fetchOne("id"), fetchOne("idMal")]);
+  return mapAll([byAl, byMal].filter((m): m is RawMedia => !!m));
+}
+
 export async function searchOrDiscover(
   opts: SearchFilterOptions,
   page = 1,
 ): Promise<{ items: SearchItem[]; hasMore: boolean }> {
   type PageResult = { pageInfo: { hasNextPage: boolean }; media: RawMedia[] };
   const sort = SORTS[opts.sort ?? "popular"];
+  const country = opts.country?.trim().toUpperCase() || undefined;
 
-  const studioIds = opts.companyIds ?? [];
-  if (studioIds.length && !opts.query.trim()) {
-    return discoverStudios(studioIds, opts, page, sort);
+  if (opts.personId) {
+    const person = await fetchPersonDetail(opts.personId);
+    let credits = person?.credits ?? [];
+    if (opts.mediaType !== "all") credits = credits.filter((i) => i.mediaType === opts.mediaType);
+    if (opts.genreId) credits = credits.filter((i) => i.genreIds.includes(opts.genreId!));
+    if (opts.minRating) credits = credits.filter((i) => i.voteAverage >= opts.minRating!);
+    return { items: credits, hasMore: false };
   }
 
   const q = opts.query.trim();
+  const idLookup = q ? parseIdQuery(q) : null;
+  if (idLookup) {
+    const items = await lookupMediaById(idLookup);
+    return { items, hasMore: false };
+  }
+
+  const studioIds = opts.companyIds ?? [];
+  if (studioIds.length && !q) {
+    return discoverStudios(studioIds, opts, page, sort);
+  }
+
   const { from, to } = dateRange(opts);
+  const { minDur, maxDur } = runtimeBounds(opts.runtime);
+  const minScore = opts.minRating && opts.minRating > 0 ? Math.max(0, Math.round(opts.minRating * 10) - 1) : undefined;
   const data = await anilist<{ Page: PageResult }>(
-    `query ($page: Int, $search: String, $genre: String, $format: [MediaFormat], $sort: [MediaSort], $from: FuzzyDateInt, $to: FuzzyDateInt) {
+    `query ($page: Int, $search: String, $genre: String, $country: CountryCode, $minScore: Int, $minDur: Int, $maxDur: Int, $format: [MediaFormat], $sort: [MediaSort], $from: FuzzyDateInt, $to: FuzzyDateInt) {
       Page(page: $page, perPage: ${PER_PAGE}) { pageInfo { hasNextPage }
-        media(type: ANIME, isAdult: false, search: $search, genre: $genre, format_in: $format, sort: $sort,
-          startDate_greater: $from, startDate_lesser: $to) { ${CARD_FIELDS} ${studioIds.length ? "studios(isMain: true) { nodes { id } }" : ""} }
+        media(type: ANIME, isAdult: false, search: $search, genre: $genre, countryOfOrigin: $country,
+          averageScore_greater: $minScore, duration_greater: $minDur, duration_lesser: $maxDur,
+          format_in: $format, sort: $sort, startDate_greater: $from, startDate_lesser: $to) { ${CARD_FIELDS} ${studioIds.length ? "studios(isMain: true) { nodes { id } }" : ""} }
       }
     }`,
     {
       page,
       search: q || null,
       genre: opts.genreId ? GENRE_NAME.get(opts.genreId) ?? null : null,
+      country: country && VALID_COUNTRIES.has(country) ? country : null,
+      minScore,
+      minDur,
+      maxDur,
       format: opts.mediaType === "movie" ? ["MOVIE"] : opts.mediaType === "tv" ? TV_FORMATS : null,
       sort: q ? ["SEARCH_MATCH"] : [sort],
       from,

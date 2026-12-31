@@ -32,9 +32,34 @@ export interface MediaItem {
 
 export interface CastMember {
   id: number;
+  voiceActorId?: number | null;
   name: string;
   character: string;
   profilePath: string | null;
+}
+
+export interface CrewMember {
+  id: number;
+  name: string;
+  role: string;
+  profilePath: string | null;
+}
+
+export interface StudioSummary {
+  id: number;
+  name: string;
+}
+
+export interface PersonDetail {
+  id: number;
+  name: string;
+  nativeName?: string | null;
+  biography: string;
+  profilePath: string | null;
+  knownFor: string;
+  birthday: string | null;
+  placeOfBirth: string | null;
+  credits: MediaItem[];
 }
 
 export interface SeasonSummary {
@@ -90,6 +115,10 @@ export interface MediaDetail extends MediaItem {
   genres: Genre[];
   imdbId: string | null;
   malId: number | null;
+  originCountry?: string | null;
+  certification?: string | null;
+  studios?: StudioSummary[];
+  crew?: CrewMember[];
   cast: CastMember[];
   trailerKey: string | null;
   seasons: SeasonSummary[];

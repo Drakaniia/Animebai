@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildEpisodes, dateRange, episodeCount, episodeRanges, EXPLORE_CHANNELS, mapMedia, mapRelations, mergeEpisodeFallback, resolveEpisodeCount, stripHtml } from "./anilist.ts";
+import {
+  buildEpisodes,
+  countryLabel,
+  dateRange,
+  episodeCount,
+  episodeRanges,
+  EXPLORE_CHANNELS,
+  imdbIdFromAniZip,
+  isValidImdbId,
+  mapCrew,
+  mapMedia,
+  mapRelations,
+  mergeEpisodeFallback,
+  parseEpisodeRating,
+  parseIdQuery,
+  resolveEpisodeCount,
+  stripHtml,
+} from "./anilist.ts";
 
 describe("anilist mapping", () => {
   it("maps format to media type and prefers the English title", () => {
@@ -161,5 +178,50 @@ describe("anilist mapping", () => {
       { start: 51, end: 100, label: "51–100" },
       { start: 101, end: 120, label: "101–120" },
     ]);
+  });
+
+  it("parses direct AniList/MAL IDs and anime URLs", () => {
+    assert.deepEqual(parseIdQuery("16498"), { source: "auto", id: 16498 });
+    assert.deepEqual(parseIdQuery("mal:5114"), { source: "mal", id: 5114 });
+    assert.deepEqual(parseIdQuery("al:21"), { source: "anilist", id: 21 });
+    assert.deepEqual(parseIdQuery("https://anilist.co/anime/154587/Frieren"), { source: "anilist", id: 154587 });
+    assert.deepEqual(parseIdQuery("https://myanimelist.net/anime/52991/Sousou_no_Frieren"), { source: "mal", id: 52991 });
+    assert.equal(parseIdQuery("Attack on Titan"), null);
+    assert.equal(parseIdQuery("mal:0"), null);
+  });
+
+  it("validates IMDb IDs and parses AniZip episode ratings", () => {
+    assert.equal(isValidImdbId("tt2560140"), true);
+    assert.equal(isValidImdbId("bad"), false);
+    assert.equal(imdbIdFromAniZip({ mappings: { imdb_id: "tt2560140" } }), "tt2560140");
+    assert.equal(imdbIdFromAniZip({ mappings: { imdb_id: "invalid" } }), null);
+    assert.equal(parseEpisodeRating("8.19"), 8.19);
+    assert.equal(parseEpisodeRating(9.5), 9.5);
+    assert.equal(parseEpisodeRating("0"), 0);
+    assert.equal(parseEpisodeRating("11"), 0);
+    assert.equal(parseEpisodeRating(null), 0);
+    const eps = buildEpisodes(1, null, 24, { "1": { rating: "8.75" } });
+    assert.equal(eps[0].voteAverage, 8.75);
+  });
+
+  it("deduplicates key anime staff roles and formats origin country labels", () => {
+    const crew = mapCrew([
+      { role: "Original Creator", node: { id: 1, name: { full: "Hajime Isayama" }, image: null } },
+      { role: "Director (eps 1-12)", node: { id: 2, name: { full: "Tetsurou Araki" }, image: { medium: "img.jpg" } } },
+      { role: "Series Composition", node: { id: 2, name: { full: "Tetsurou Araki" }, image: { medium: "img.jpg" } } },
+      { role: "Theme Song Performance", node: { id: 3, name: { full: "Singer" }, image: null } },
+      { role: "Music", node: { id: 4, name: { full: "Hiroyuki Sawano" }, image: null } },
+    ]);
+    assert.deepEqual(
+      crew.map((c) => [c.id, c.name, c.role]),
+      [
+        [1, "Hajime Isayama", "Original Creator"],
+        [2, "Tetsurou Araki", "Director / Series Composition"],
+        [4, "Hiroyuki Sawano", "Music"],
+      ],
+    );
+    assert.equal(countryLabel("jp"), "Japan");
+    assert.equal(countryLabel("CN"), "China");
+    assert.equal(countryLabel("FR"), "FR");
   });
 });
